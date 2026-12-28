@@ -160,6 +160,7 @@ public class App : Application
             {
                 IsShuttingDown = true;
                 Logger.WriteLine("Shutdown requested - allowing windows to dispose");
+                USB.KeyboardIdleService.Stop();
             };
 
             MainWindowInstance = new MainWindow();
@@ -192,6 +193,7 @@ public class App : Application
 
             // Start hotkey listener
             StartHotkeyListener();
+            USB.KeyboardIdleService.Start();
 
             // Restore Fn Lock after the UI and input services are ready.
             if (AppConfig.Is("fnlock_enabled"))
@@ -1283,6 +1285,7 @@ public class App : Application
         try
         {
             USB.Aura.ApplyConfiguredBrightness("PowerChange");
+            USB.KeyboardIdleService.NotifySettingsChanged();
             Avalonia.Threading.Dispatcher.UIThread.Post(() =>
                 MainWindowInstance?.RefreshExtraKeyboardBrightness());
         }
@@ -1341,7 +1344,7 @@ public class App : Application
 
             // Restore keyboard brightness (firmware may reset on suspend).
             try
-            { USB.Aura.ApplyConfiguredBrightness("Resume"); }
+            { USB.Aura.ApplyConfiguredBrightness("Resume"); USB.KeyboardIdleService.OnResumed(); }
             catch { }
 
             // The XG Mobile dock expects the handshake again after sleep.

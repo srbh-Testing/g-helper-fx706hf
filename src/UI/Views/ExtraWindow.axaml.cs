@@ -1330,6 +1330,7 @@ public partial class ExtraWindow : Window
 
         // Keep keyboard/lightbar lit (override system/idle dimming)
         checkKeepBacklight.IsChecked = Helpers.AppConfig.Is("kb_keep_on");
+        InitKbdTimeoutCombos();
 
         // Camera (Lenovo EC power gate when present, else the camera USB port)
         checkCamera.IsChecked = LinuxSystemIntegration.IsCameraEnabled();
@@ -2094,12 +2095,67 @@ public partial class ExtraWindow : Window
         HoverHelp.Enabled = checkHoverHelp.IsChecked ?? false;
     }
 
+    private static readonly (int Sec, string Label)[] KbdTimeoutOptions =
+    [
+        (0, "Never"),
+        (10, "10 sec"),
+        (15, "15 sec"),
+        (30, "30 sec"),
+        (60, "1 min"),
+        (120, "2 min"),
+        (300, "5 min"),
+        (600, "10 min"),
+    ];
+
+    private void InitKbdTimeoutCombos()
+    {
+        PopulateTimeoutCombo(comboKbdTimeoutBat, Helpers.AppConfig.Get(USB.KeyboardIdleService.KeyTimeoutBat, 30));
+        PopulateTimeoutCombo(comboKbdTimeoutAc, Helpers.AppConfig.Get(USB.KeyboardIdleService.KeyTimeoutAc, 60));
+    }
+
+    private static void PopulateTimeoutCombo(ComboBox combo, int currentSec)
+    {
+        combo.Items.Clear();
+        int selIdx = 0;
+        for (int i = 0; i < KbdTimeoutOptions.Length; i++)
+        {
+            var (sec, lbl) = KbdTimeoutOptions[i];
+            combo.Items.Add(new ComboBoxItem { Content = lbl, Tag = sec });
+            if (sec == currentSec)
+                selIdx = i;
+        }
+        combo.SelectedIndex = selIdx;
+    }
+
+    private void ComboKbdTimeoutBat_Changed(object? sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressEvents)
+            return;
+        if (comboKbdTimeoutBat.SelectedItem is ComboBoxItem item && item.Tag is int sec)
+        {
+            Helpers.AppConfig.Set(USB.KeyboardIdleService.KeyTimeoutBat, sec);
+            USB.KeyboardIdleService.NotifySettingsChanged();
+        }
+    }
+
+    private void ComboKbdTimeoutAc_Changed(object? sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressEvents)
+            return;
+        if (comboKbdTimeoutAc.SelectedItem is ComboBoxItem item && item.Tag is int sec)
+        {
+            Helpers.AppConfig.Set(USB.KeyboardIdleService.KeyTimeoutAc, sec);
+            USB.KeyboardIdleService.NotifySettingsChanged();
+        }
+    }
+
     private void CheckKeepBacklight_Changed(object? sender, RoutedEventArgs e)
     {
         if (_suppressEvents)
             return;
         bool on = checkKeepBacklight.IsChecked ?? false;
         Helpers.AppConfig.Set("kb_keep_on", on ? 1 : 0);
+        USB.KeyboardIdleService.NotifySettingsChanged();
     }
 
     /// <summary>Start a systemd-inhibit process that prevents lid-close suspend.</summary>

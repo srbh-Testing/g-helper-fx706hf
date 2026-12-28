@@ -894,6 +894,24 @@
                                           SelectionChanged="ComboKbdSpeed_Changed" />
                             </Grid>
 
+                            <!-- Keyboard Backlight Auto-Off (Battery) -->
+                            <Grid ColumnDefinitions="140,*" Margin="0,4">
+                                <TextBlock Grid.Column="0" Text="Auto-off (Battery)"
+                                           Classes="label-dim" VerticalAlignment="Center" />
+                                <ComboBox Grid.Column="1" x:Name="comboKbdTimeoutBat"
+                                          Width="120" Height="28"
+                                          SelectionChanged="ComboKbdTimeoutBat_Changed" />
+                            </Grid>
+
+                            <!-- Keyboard Backlight Auto-Off (Plugged in) -->
+                            <Grid ColumnDefinitions="140,*" Margin="0,4">
+                                <TextBlock Grid.Column="0" Text="Auto-off (Plugged in)"
+                                           Classes="label-dim" VerticalAlignment="Center" />
+                                <ComboBox Grid.Column="1" x:Name="comboKbdTimeoutAc"
+                                          Width="120" Height="28"
+                                          SelectionChanged="ComboKbdTimeoutAc_Changed" />
+                            </Grid>
+
                             <CheckBox x:Name="checkKeepBacklight" Content="{i18n:Label keep_backlight_on}"
                                       Margin="0,4"
                                       IsCheckedChanged="CheckKeepBacklight_Changed" />
