@@ -1035,7 +1035,8 @@ public class LinuxAsusWmi : IHardwareControl
         // Lock: the FW-attr watcher thread reads this dictionary.
         lock (_lastWrittenInt)
         {
-            if (_lastWrittenInt.TryGetValue(attribute, out int prev) && prev == watts)
+            if (_lastWrittenInt.TryGetValue(attribute, out int prev) && prev == watts
+                && (!IntelRapl.CanSetPpt(attribute) || IntelRapl.GetPpt(attribute) == watts))
                 return false;
         }
 
@@ -1068,7 +1069,8 @@ public class LinuxAsusWmi : IHardwareControl
     internal static bool WritePpt(AttrDef attr, int watts, RyzenPower power)
     {
         if (RyzenPower.PptToParam(attr.LegacyName) == null)
-            return SysfsHelper.WriteToAllBackends(attr, watts.ToString(), SysfsHelper.AsusWmiPlatform);
+            return SysfsHelper.WriteToAllBackends(attr, watts.ToString(), SysfsHelper.AsusWmiPlatform)
+                || IntelRapl.TrySetPpt(attr.LegacyName, watts);
 
         bool WriteFirmware(string name) => SysfsHelper.WriteInt(
             SysfsHelper.HostPath(Path.Combine(SysfsHelper.FirmwareAttributes, name, "current_value")), watts);
@@ -1078,12 +1080,15 @@ public class LinuxAsusWmi : IHardwareControl
 
         // Mirror successful firmware writes on dual-backend kernels (issue 23).
         var legacy = SysfsHelper.HostPath(Path.Combine(SysfsHelper.AsusWmiPlatform, attr.LegacyName));
-        return SysfsHelper.WriteInt(legacy, watts) || accepted;
+        if (SysfsHelper.WriteInt(legacy, watts) || accepted)
+            return true;
+
+        return IntelRapl.TrySetPpt(attr.LegacyName, watts);
     }
 
     // Sysfs first: the SMU check can start a ryzenadj probe.
     public bool IsPptLimitSupported(string attribute)
-        => IsFeatureSupported(attribute) || RyzenPower.Shared.CanSetPpt(attribute);
+        => IsFeatureSupported(attribute) || RyzenPower.Shared.CanSetPpt(attribute) || IntelRapl.CanSetPpt(attribute);
 
     public AttrRange? GetAttributeRange(AttrDef attr) => AsusAttributeRange.Read(attr);
 
@@ -1091,13 +1096,18 @@ public class LinuxAsusWmi : IHardwareControl
     {
         // Read from the first available backend (legacy preferred for reliability)
         var attrDef = AsusAttributes.FindByLegacyName(attribute);
+        int val = -1;
         if (attrDef != null)
-            return SysfsHelper.ReadFromAnyBackend(attrDef, -1, SysfsHelper.AsusWmiPlatform);
-
-        var path = SysfsHelper.ResolveAttrPath(attribute, SysfsHelper.AsusWmiPlatform);
-        if (path == null)
-            return -1;
-        return SysfsHelper.ReadInt(path, -1);
+            val = SysfsHelper.ReadFromAnyBackend(attrDef, -1, SysfsHelper.AsusWmiPlatform);
+        else
+        {
+            var path = SysfsHelper.ResolveAttrPath(attribute, SysfsHelper.AsusWmiPlatform);
+            if (path != null)
+                val = SysfsHelper.ReadInt(path, -1);
+        }
+        if (val < 0 && IntelRapl.CanSetPpt(attribute))
+            return IntelRapl.GetPpt(attribute);
+        return val;
     }
 
     /// <summary>

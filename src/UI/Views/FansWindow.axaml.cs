@@ -956,6 +956,8 @@ public partial class FansWindow : Window
             if (!IsValidCurve(cpuCurve))
                 cpuCurve = Helpers.AppConfig.GetDefaultCurve(0);
         }
+        if (cpuCurve is { Length: 16 or 20 })
+            cpuCurve = Fan.ManualFanMath.UpgradeTo10Points(cpuCurve);
 
         if (!IsValidCurve(gpuCurve))
         {
@@ -963,6 +965,8 @@ public partial class FansWindow : Window
             if (!IsValidCurve(gpuCurve))
                 gpuCurve = Helpers.AppConfig.GetDefaultCurve(1);
         }
+        if (gpuCurve is { Length: 16 or 20 })
+            gpuCurve = Fan.ManualFanMath.UpgradeTo10Points(gpuCurve);
 
         chartCPU.CurveData = cpuCurve;
         chartGPU.CurveData = gpuCurve;
@@ -1068,19 +1072,19 @@ public partial class FansWindow : Window
         if (App.Wmi == null)
             return;
 
-        if (chartCPU.CurveData is { Length: 16 })
+        if (chartCPU.CurveData is { Length: 16 or 20 })
         {
             Fan.FanCurves.Apply(0, chartCPU.CurveData);
             Helpers.AppConfig.SetFanConfig(0, chartCPU.CurveData);
         }
 
-        if (chartGPU.CurveData is { Length: 16 })
+        if (chartGPU.CurveData is { Length: 16 or 20 })
         {
             Fan.FanCurves.Apply(1, chartGPU.CurveData);
             Helpers.AppConfig.SetFanConfig(1, chartGPU.CurveData);
         }
 
-        if (chartMid.IsVisible && chartMid.CurveData is { Length: 16 })
+        if (chartMid.IsVisible && chartMid.CurveData is { Length: 16 or 20 })
         {
             Fan.FanCurves.Apply(2, chartMid.CurveData);
             Helpers.AppConfig.SetFanConfig(2, chartMid.CurveData);
@@ -1155,7 +1159,7 @@ public partial class FansWindow : Window
             wmi?.SetFanCurve(0, cpuCurve);
         if (gpuCurve is { Length: 16 })
             wmi?.SetFanCurve(1, gpuCurve);
-        if (chartMid.IsVisible && midCurve is { Length: 16 })
+        if (chartMid.IsVisible && midCurve is { Length: 16 or 20 })
             wmi?.SetFanCurve(2, midCurve);
 
         UpdateDisabledState();
@@ -1669,11 +1673,11 @@ public partial class FansWindow : Window
     /// </summary>
     private static bool IsValidCurve(byte[]? curve)
     {
-        if (curve == null || curve.Length != 16)
+        if (curve == null || !Fan.ManualFanMath.IsValidLength(curve.Length))
             return false;
 
         // Reject only if every byte is zero (no useful data at all)
-        for (int i = 0; i < 16; i++)
+        for (int i = 0; i < curve.Length; i++)
         {
             if (curve[i] > 0)
                 return true;

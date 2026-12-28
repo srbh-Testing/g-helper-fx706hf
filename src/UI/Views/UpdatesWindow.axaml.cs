@@ -564,11 +564,11 @@ public partial class UpdatesWindow : Window
         panelDrivers.Children.Add(labelDriversLoading);
 
         // Check for G-Helper Linux self-update
-        panelSelfUpdate.Children.Clear();
-        panelSelfUpdate.Children.Add(labelSelfUpdateStatus);
-        labelSelfUpdateStatus.Text = Labels.Get("checking_updates");
-        labelSelfUpdateStatus.Foreground = ColorDim;
-        Task.Run(async () => await CheckSelfUpdateAsync());
+        // Custom FX706HF build: hide G-Helper self-update section, keep BIOS/driver updates intact
+        labelGHelperSection.IsVisible = false;
+        panelSelfUpdate.IsVisible = false;
+        if (panelSelfUpdate.Parent is Avalonia.Controls.Control selfBox)
+            selfBox.IsVisible = false;
 
         if (isLenovo)
         {

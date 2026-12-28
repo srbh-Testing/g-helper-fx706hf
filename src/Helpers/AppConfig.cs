@@ -377,31 +377,33 @@ public static class AppConfig
         return array;
     }
 
-    /// <summary>Default fan curves per mode (from original G-Helper).</summary>
+    /// <summary>Default 10-point (20-byte) fan curves tuned for ASUS TUF FX706HF (XGM stays 8-pt).</summary>
     public static byte[] GetDefaultCurve(int fanIndex)
     {
+        if (fanIndex == 3)
+            return StringToBytes("32-3C-46-50-5A-64-6E-78-1E-28-32-3C-46-48-48-48"); // XGM dock GPU (16B)
+
         int mode = GetCurrentMode();
 
         return mode switch
         {
-            // Turbo (1)
+            // Turbo (1): 30,42,48,54,60,66,72,78,84,88 C -> 22..100%
             1 => fanIndex switch
             {
-                1 => StringToBytes("1E-3F-44-48-4C-50-54-62-16-1F-26-2D-39-47-55-5F"), // GPU
-                _ => StringToBytes("1E-3F-44-48-4C-50-54-62-11-1A-22-29-34-43-51-5A"), // CPU
+                1 => StringToBytes("1E-2A-30-36-3C-42-48-4E-54-58-16-1C-24-2E-3A-46-52-5A-60-64"),
+                _ => StringToBytes("1E-2A-30-36-3C-42-48-4E-54-58-16-1C-24-2E-3A-46-52-5A-60-64"),
             },
-            // Silent (2)
+            // Silent (2): 35,46,54,60,66,72,78,84,88,92 C -> 0,0,20..100%
             2 => fanIndex switch
             {
-                1 => StringToBytes("1E-31-3B-42-47-50-5A-64-00-00-04-11-1B-23-28-2D"),
-                _ => StringToBytes("1E-31-3B-42-47-50-5A-64-00-00-03-0C-14-1C-22-29"),
+                1 => StringToBytes("23-2E-36-3C-42-48-4E-54-58-5C-00-00-14-1A-22-2C-38-46-55-64"),
+                _ => StringToBytes("23-2E-36-3C-42-48-4E-54-58-5C-00-00-14-1A-22-2C-38-46-55-64"),
             },
-            // Balanced (0) / default
+            // Balanced (0): 35,44,50,56,62,68,74,80,86,90 C -> 0,22..100%
             _ => fanIndex switch
             {
-                1 => StringToBytes("3A-3D-40-44-48-4D-51-62-0C-16-1D-1F-26-2D-34-4A"),
-                3 => StringToBytes("32-3C-46-50-5A-64-6E-78-1E-28-32-3C-46-48-48-48"), // XGM dock GPU
-                _ => StringToBytes("3A-3D-40-44-48-4D-51-62-08-11-16-1A-22-29-30-45"),
+                1 => StringToBytes("23-2C-32-38-3E-44-4A-50-56-5A-00-14-1A-22-2C-38-46-52-5C-64"),
+                _ => StringToBytes("23-2C-32-38-3E-44-4A-50-56-5A-00-16-1C-24-2E-3A-48-54-5E-64"),
             },
         };
     }
@@ -597,7 +599,7 @@ public static class AppConfig
         ContainsModel(" M5406KA") || ContainsModel(" M5406NA") || ContainsModel(" M5406UA") || ContainsModel(" M5406WA") ||
         ContainsModel(" M5506NA") || ContainsModel(" M5506UA") || ContainsModel(" M5506WA") ||
         ContainsModel(" M5606KA") || ContainsModel(" M5606NA") || ContainsModel(" M5606UA") || ContainsModel(" M5606WA") ||
-        (IsTUF() && !(ContainsModel("FX507Z") || ContainsModel("FA617") || (ContainsModel("FA607") && !ContainsModel("FA607N")) || ContainsModel("FX607") || ContainsModel("FA401WU") || ContainsModel("FA401WV")));
+        (IsTUF() && !(ContainsModel("FX706") || ContainsModel("FX507Z") || ContainsModel("FA617") || (ContainsModel("FA607") && !ContainsModel("FA607N")) || ContainsModel("FX607") || ContainsModel("FA401WU") || ContainsModel("FA401WV")));
 
     // Dynamic boost
     public static bool DynamicBoost5() => ContainsModel("GZ301ZE") ||

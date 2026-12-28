@@ -74,7 +74,7 @@ public class LinuxSystemIntegration : ISystemIntegration
                 Type=Application
                 Name={Labels.Get("ghelper")}
                 Comment={Labels.Get("asus_laptop_control")}
-                Exec={execField}
+                Exec={execField} --tray
                 Icon=ghelper
                 Terminal=false
                 Categories=System;HardwareSettings;

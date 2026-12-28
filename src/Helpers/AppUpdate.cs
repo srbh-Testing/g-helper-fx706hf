@@ -13,7 +13,14 @@ public static class AppUpdate
     public static bool BetaChannel => AppConfig.Is("beta_channel") && !Platform.Linux.NixOS.IsNixOS;
 
     /// <summary>The newest release of the channel, and if a build of version current gets it. getJson reads a GitHub API URL.</summary>
-    public static async Task<(Release Latest, bool IsNewer)> CheckAsync(
+    public static Task<(Release Latest, bool IsNewer)> CheckAsync(
+        Func<string, Task<string>> getJson, string current, bool betaChannel, bool appImage)
+    {
+        // Self-update disabled for custom FX706HF fork; BIOS/driver updates remain enabled.
+        return Task.FromResult((new Release(current, "", ""), false));
+    }
+
+    private static async Task<(Release Latest, bool IsNewer)> CheckAsyncUpstreamUnused(
         Func<string, Task<string>> getJson, string current, bool betaChannel, bool appImage)
     {
         string asset = appImage ? "GHelper-x86_64.AppImage" : "ghelper";

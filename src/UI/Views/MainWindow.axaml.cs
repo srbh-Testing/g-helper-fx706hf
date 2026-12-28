@@ -41,7 +41,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
-        panelAudio.IsVisible = !Helpers.AppConfig.Is("disable_audio") || Speech.Dictation.Visible;
+        panelAudio.IsVisible = false;
         Speech.Dictation.Changed += RefreshAudioToggle;
         Labels.LanguageChanged += () => Avalonia.Threading.Dispatcher.UIThread.Post(() => ApplyLabels());
         InitDonate();
@@ -2117,6 +2117,16 @@ public partial class MainWindow : Window
         SetBatteryLimit(60);
     }
 
+    private void ButtonBattery65_Click(object? sender, RoutedEventArgs e)
+    {
+        SetBatteryLimit(65);
+    }
+
+    private void ButtonBattery75_Click(object? sender, RoutedEventArgs e)
+    {
+        SetBatteryLimit(75);
+    }
+
     private void ButtonBattery80_Click(object? sender, RoutedEventArgs e)
     {
         SetBatteryLimit(80);
@@ -2293,7 +2303,7 @@ public partial class MainWindow : Window
         bool audioVisible = !Helpers.AppConfig.Is("disable_audio");
         bool asrVisible = Speech.Dictation.Visible;
         bool changed = panelAudio.IsVisible != (audioVisible || asrVisible);
-        panelAudio.IsVisible = audioVisible || asrVisible;
+        panelAudio.IsVisible = false;
         buttonAudio.IsVisible = buttonAudioToggle.IsVisible = audioVisible;
         buttonAsr.IsVisible = asrVisible;
         buttonAsr.Classes.Set("audio-on", Speech.Dictation.On);

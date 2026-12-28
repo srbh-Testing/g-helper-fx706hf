@@ -22,9 +22,10 @@ public static class FanCurves
         for (int fan = 0; fan < wmi.FanCount; fan++)
         {
             byte[] curve = AppConfig.GetFanConfig(fan);
-            if (curve.Length == 16)
+            if (ManualFanMath.IsValidLength(curve.Length))
             {
-                wmi.SetFanCurve(fan, curve);
+                if (curve.Length == 16)
+                    wmi.SetFanCurve(fan, curve);
                 Logger.WriteLine($"AutoFans: Applied fan {fan} curve for mode {mode}");
             }
         }

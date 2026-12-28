@@ -251,7 +251,174 @@ static void hid_close(void)
 
 static const struct ec_link hid_link = {"hid", hid_open, hid_xfer, hid_close};
 
+
+#include <dirent.h>
+
+/* Kernel hwmon link for MOK-signed fx706_fan module (Secure Boot safe). */
+static char fx_dir[128];
+static int fx_fan_sel;
+static int fx_rpm_cache;
+static int fx_last_duty[2] = {-1, -1};
+static int fx_keepalive;
+
+static int fx_read_int(const char *attr, int *out)
+{
+    char path[192];
+    snprintf(path, sizeof(path), "%s/%s", fx_dir, attr);
+    FILE *f = fopen(path, "r");
+    if (!f)
+        return -1;
+    int ok = (fscanf(f, "%d", out) == 1);
+    fclose(f);
+    return ok ? 0 : -1;
+}
+
+static int fx_write_int(const char *attr, int val)
+{
+    char path[192], buf[32];
+    snprintf(path, sizeof(path), "%s/%s", fx_dir, attr);
+    int fd = open(path, O_WRONLY | O_CLOEXEC);
+    if (fd < 0)
+        return -1;
+    int n = snprintf(buf, sizeof(buf), "%d\n", val);
+    ssize_t w = write(fd, buf, (size_t)n);
+    close(fd);
+    return (w == n) ? 0 : -1;
+}
+
+static int fx_open(void)
+{
+    DIR *d = opendir("/sys/class/hwmon");
+    if (!d)
+        return -1;
+    struct dirent *ent;
+    fx_dir[0] = '\0';
+    while ((ent = readdir(d)) != NULL)
+    {
+        if (strncmp(ent->d_name, "hwmon", 5) != 0)
+            continue;
+        char path[192], name[64];
+        snprintf(path, sizeof(path), "/sys/class/hwmon/%s/name", ent->d_name);
+        FILE *f = fopen(path, "r");
+        if (!f)
+            continue;
+        if (fgets(name, sizeof(name), f) && strncmp(name, "fx706_fan", 9) == 0)
+        {
+            snprintf(fx_dir, sizeof(fx_dir), "/sys/class/hwmon/%s", ent->d_name);
+            fclose(f);
+            break;
+        }
+        fclose(f);
+    }
+    closedir(d);
+    if (!fx_dir[0])
+        return -1;
+    char en_path[192];
+    snprintf(en_path, sizeof(en_path), "%s/pwm1_enable", fx_dir);
+    if (access(en_path, W_OK) != 0)
+    {
+        fx_dir[0] = '\0';
+        return -1;
+    }
+    fx_fan_sel = 0;
+    fx_rpm_cache = 0;
+    fx_last_duty[0] = -1;
+    fx_last_duty[1] = -1;
+    fx_keepalive = 0;
+    return 0;
+}
+
+static int fx_xfer(int cmd, const unsigned char *data, int len, unsigned char *reply)
+{
+    if (cmd == EC_CMD_INFO && len == 1 && data[0] == EC_INFO_VERSION && reply)
+    {
+        *reply = 5;
+        return 0;
+    }
+    if (cmd != EC_CMD_TABLE || len != 3)
+        return -1;
+    unsigned char dir = data[0], reg = data[1], val = data[2];
+    if (dir == EC_READ && reply)
+    {
+        if (reg == EC_REG_FAN_COUNT)
+        {
+            *reply = 2;
+            return 0;
+        }
+        if (reg == EC_REG_MODE)
+        {
+            int v = 2;
+            if (fx_read_int("pwm1_enable", &v) != 0)
+                return -1;
+            /* Keep fx706_fan's 15s kernel watchdog fed when duty is steady */
+            if (v == 1 && fx_last_duty[0] >= 0 && ++fx_keepalive >= 5)
+            {
+                fx_write_int("pwm1", fx_last_duty[0]);
+                fx_keepalive = 0;
+            }
+            *reply = (v == 1) ? 1 : 0;
+            return 0;
+        }
+        if (reg == EC_REG_RPM_HI)
+        {
+            char attr[16];
+            int rpm = 0;
+            snprintf(attr, sizeof(attr), "fan%d_input", fx_fan_sel + 1);
+            if (fx_read_int(attr, &rpm) != 0)
+                return -1;
+            fx_rpm_cache = rpm;
+            *reply = (unsigned char)((rpm >> 8) & 0xFF);
+            return 0;
+        }
+        if (reg == EC_REG_RPM_LO)
+        {
+            *reply = (unsigned char)(fx_rpm_cache & 0xFF);
+            return 0;
+        }
+        return -1;
+    }
+    if (dir == EC_WRITE)
+    {
+        if (reg == EC_REG_MODE)
+        {
+            fx_keepalive = 0;
+            if (!val)
+            {
+                fx_last_duty[0] = -1;
+                fx_last_duty[1] = -1;
+            }
+            return fx_write_int("pwm1_enable", val ? 1 : 2);
+        }
+        if (reg == EC_REG_FAN_SEL)
+        {
+            if (val > 1)
+                return -1;
+            fx_fan_sel = val;
+            return 0;
+        }
+        if (reg == EC_REG_DUTY)
+        {
+            char attr[16];
+            snprintf(attr, sizeof(attr), "pwm%d", fx_fan_sel + 1);
+            if (fx_write_int(attr, val) != 0)
+                return -1;
+            fx_last_duty[fx_fan_sel] = val;
+            fx_keepalive = 0;
+            return 0;
+        }
+    }
+    return -1;
+}
+
+static void fx_close(void)
+{
+    fx_dir[0] = '\0';
+}
+
+static const struct ec_link fx_link = {"fx706", fx_open, fx_xfer, fx_close};
+
 static const struct ec_link *const ec_links[] = {
+    &fx_link,
 #ifdef EC_HAVE_IO
     &lpc_link,
 #endif

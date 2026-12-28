@@ -33,7 +33,7 @@ public class FanSensorControl
     /// <summary>Whether to display fan speed as RPM instead of percentage.</summary>
     public static bool FanRpm
     {
-        get => AppConfig.Is(KeyFanRpm);
+        get => AppConfig.IsNotFalse(KeyFanRpm);
         set => AppConfig.Set(KeyFanRpm, value ? 1 : 0);
     }
 

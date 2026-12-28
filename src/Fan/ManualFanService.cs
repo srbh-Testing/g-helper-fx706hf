@@ -16,7 +16,7 @@ public static class ManualFanService
 {
     public const string ConfigKey = "fan_manual";
 
-    private const int TickMs = 1000;
+    private const int TickMs = 750;
     private const int MaxHelperErrors = 5;
     private const int TempCpuDevId = 0x00120094;
     private const int TempGpuDevId = 0x00120097;
@@ -165,12 +165,22 @@ public static class ManualFanService
             return;
         }
         _errors = 0;
-        Status(string.Join("  ", step.Duty.Select((d, fan) => $"{(fan == 0 ? "CPU" : fan == 1 ? "GPU" : "Mid")} {d}%")));
+        Status(string.Join("   ", step.Duty.Select((d, fan) =>
+        {
+            string name = fan == 0 ? "CPU" : fan == 1 ? "GPU" : "Mid";
+            if (FanSensorControl.FanRpm)
+            {
+                int rpm = wmi.GetFanRpm(fan);
+                int dispRpm = rpm > 0 ? rpm : (d > 0 ? (int)Math.Round(d * FanSensorControl.GetFanMax(fan) / 100.0 / 100.0) * 100 : 0);
+                return $"{name} {dispRpm} RPM ({d}%)";
+            }
+            return $"{name} {d}%";
+        })));
     }
 
     private static byte[] Curve(int fan)
     {
         byte[] curve = AppConfig.GetFanConfig(fan);
-        return curve.Length == 16 ? curve : AppConfig.GetDefaultCurve(fan);
+        return ManualFanMath.IsValidLength(curve.Length) ? curve : AppConfig.GetDefaultCurve(fan);
     }
 }

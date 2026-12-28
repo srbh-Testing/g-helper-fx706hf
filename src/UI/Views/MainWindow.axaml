@@ -332,7 +332,7 @@
                  audio helper, same UX shape as the FN-Lock button above. The
                  body button below opens the dedicated G-Helper Audio window
                  for fine-grained per-effect control. -->
-            <Border x:Name="panelAudio" Classes="panel">
+            <Border x:Name="panelAudio" Classes="panel" IsVisible="False">
                 <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto" Margin="2,0,2,0">
                     <TextBlock Grid.Column="0" Text="&#x1F399;"
                                FontSize="16"
@@ -455,8 +455,8 @@
                         <Slider x:Name="sliderBattery" Grid.Column="0"
                                 Minimum="40" Maximum="100"
                                 Value="100"
-                                TickFrequency="10"
-                                IsSnapToTickEnabled="False"
+                                TickFrequency="5"
+                                IsSnapToTickEnabled="True"
                                 ValueChanged="SliderBattery_ValueChanged" />
                         <TextBlock x:Name="labelBatteryLimit" Grid.Column="1"
                                    Classes="value" Text="100%"
@@ -465,19 +465,29 @@
                     </Grid>
 
                     <!-- Quick presets -->
-                    <UniformGrid Rows="1" Columns="3" Margin="0,0">
+                    <UniformGrid Rows="1" Columns="5" Margin="0,0">
                         <Button x:Name="buttonBattery60" Classes="ghelper"
-                                Margin="0,0,3,0" Click="ButtonBattery60_Click"
+                                Margin="0,0,2,0" Click="ButtonBattery60_Click"
                                 Height="32">
                             <TextBlock Text="60%" HorizontalAlignment="Center" FontSize="11" />
                         </Button>
+                        <Button x:Name="buttonBattery65" Classes="ghelper"
+                                Margin="2,0" Click="ButtonBattery65_Click"
+                                Height="32">
+                            <TextBlock Text="65%" HorizontalAlignment="Center" FontSize="11" />
+                        </Button>
+                        <Button x:Name="buttonBattery75" Classes="ghelper"
+                                Margin="2,0" Click="ButtonBattery75_Click"
+                                Height="32">
+                            <TextBlock Text="75%" HorizontalAlignment="Center" FontSize="11" />
+                        </Button>
                         <Button x:Name="buttonBattery80" Classes="ghelper"
-                                Margin="3,0" Click="ButtonBattery80_Click"
+                                Margin="2,0" Click="ButtonBattery80_Click"
                                 Height="32">
                             <TextBlock Text="80%" HorizontalAlignment="Center" FontSize="11" />
                         </Button>
                         <Button x:Name="buttonBattery100" Classes="ghelper"
-                                Margin="3,0,0,0" Click="ButtonBattery100_Click"
+                                Margin="2,0,0,0" Click="ButtonBattery100_Click"
                                 Height="32">
                             <TextBlock Text="100%" HorizontalAlignment="Center" FontSize="11" />
                         </Button>
@@ -580,7 +590,7 @@
 
                     <!-- Donate + Updates + Quit -->
                     <Grid ColumnDefinitions="Auto,*,Auto,Auto">
-                        <Button Grid.Column="0" x:Name="buttonDonate" Classes="ghelper-coin"
+                        <Button Grid.Column="0" x:Name="buttonDonate" Classes="ghelper-coin" IsVisible="False"
                                 Margin="0,0,6,0" Height="36" MinWidth="140">
                             <Grid>
                                 <StackPanel Orientation="Horizontal" Spacing="6"

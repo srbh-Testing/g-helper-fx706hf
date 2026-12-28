@@ -73,7 +73,7 @@ public class FanCurveChart : Control
     private const int FanMin = 0;
     private const int FanMax = 100;
     private const double PointRadius = 6;
-    private const double ChartMargin = 40; // Space for axis labels
+    private const double ChartMargin = 46; // Space for axis labels
 
     // State
 
@@ -131,7 +131,7 @@ public class FanCurveChart : Control
         context.DrawText(labelText, new Point(chartArea.Left + 5, 12));
 
         // Fan curve
-        if ((_preview ?? CurveData) is { Length: 16 } data)
+        if ((_preview ?? CurveData) is { Length: 16 or 20 } data)
         {
             DrawCurve(context, chartArea, data);
             DrawPoints(context, chartArea, data);
@@ -189,48 +189,72 @@ public class FanCurveChart : Control
             context.DrawText(text, new Point(x - text.Width / 2, area.Bottom + 4));
         }
 
-        // Y axis: Fan speed labels
+        // Y axis: Fan speed labels (RPM when FanRpm is enabled, else %)
+        bool useRpm = GHelper.Linux.Fan.FanSensorControl.FanRpm;
         for (int f = FanMin; f <= FanMax; f += 20)
         {
             double y = MapFanToY(f, area);
-            var text = new FormattedText($"{f}%",
+            string yLabel = useRpm ? $"{PercentToRpm(f)}" : $"{f}%";
+            var text = new FormattedText(yLabel,
                 System.Globalization.CultureInfo.InvariantCulture,
                 FlowDirection.LeftToRight, typeface, 10, LabelBrush);
             context.DrawText(text, new Point(area.Left - text.Width - 4, y - text.Height / 2));
         }
     }
 
+    private int GetFanIndex()
+    {
+        string lbl = FanLabel ?? "";
+        if (lbl.Contains("GPU", StringComparison.OrdinalIgnoreCase)) return 1;
+        if (lbl.Contains("Mid", StringComparison.OrdinalIgnoreCase)) return 2;
+        if (lbl.Contains("XG", StringComparison.OrdinalIgnoreCase)) return 3;
+        return 0;
+    }
+
+    private int PercentToRpm(int pct)
+    {
+        if (pct <= 0) return 0;
+        int max = GHelper.Linux.Fan.FanSensorControl.GetFanMax(GetFanIndex());
+        return (int)Math.Round(pct * max / 100.0 / 100.0) * 100;
+    }
+
     private void DrawCurve(DrawingContext context, Rect area, byte[] data)
     {
         var pen = new Pen(LineColor, 2);
+        int n = data.Length / 2;
 
-        for (int i = 0; i < PointCount - 1; i++)
+        for (int i = 0; i < n - 1; i++)
         {
             double x1 = MapTempToX(data[i], area);
-            double y1 = MapFanToY(data[8 + i], area);
+            double y1 = MapFanToY(data[n + i], area);
             double x2 = MapTempToX(data[i + 1], area);
-            double y2 = MapFanToY(data[8 + i + 1], area);
+            double y2 = MapFanToY(data[n + i + 1], area);
             context.DrawLine(pen, new Point(x1, y1), new Point(x2, y2));
         }
     }
 
     private void DrawPoints(DrawingContext context, Rect area, byte[] data)
     {
-        for (int i = 0; i < PointCount; i++)
+        int n = data.Length / 2;
+        for (int i = 0; i < n; i++)
         {
             context.DrawEllipse(LineColor, PointPen, MapPoint(data, i, area), PointRadius, PointRadius);
         }
 
         int index = _activeIndex;
-        if (index < 0)
+        if (index < 0 || index >= n)
             return;
 
         var point = MapPoint(data, index, area);
         context.DrawEllipse(_preview == null ? LineColor : Brushes.White, ActivePen,
             point, PointRadius + 2, PointRadius + 2);
 
+        int tipPct = data[n + index];
+        string tipSpeed = GHelper.Linux.Fan.FanSensorControl.FanRpm
+            ? $"{PercentToRpm(tipPct)} RPM ({tipPct}%)"
+            : $"{tipPct}%";
         var tip = new FormattedText(
-            $"{Helpers.TempHelper.FormatTemp(data[index])}, {data[8 + index]}%",
+            $"{Helpers.TempHelper.FormatTemp(data[index])}, {tipSpeed}",
             System.Globalization.CultureInfo.InvariantCulture, FlowDirection.LeftToRight,
             new Typeface("Segoe UI, Ubuntu, sans-serif"), 12, Brushes.White);
         double left = Math.Max(4, Math.Min(point.X - tip.Width / 2, Bounds.Width - tip.Width - 4));
@@ -246,7 +270,7 @@ public class FanCurveChart : Control
     protected override void OnPointerPressed(PointerPressedEventArgs e)
     {
         base.OnPointerPressed(e);
-        if (CurveData is not { Length: 16 } || Disabled)
+        if (CurveData is not { Length: 16 or 20 } || Disabled)
             return;
 
         if (e.GetCurrentPoint(this).Properties.PointerUpdateKind != PointerUpdateKind.LeftButtonPressed)
@@ -277,7 +301,7 @@ public class FanCurveChart : Control
     protected override void OnPointerMoved(PointerEventArgs e)
     {
         base.OnPointerMoved(e);
-        if (Disabled || CurveData is not { Length: 16 })
+        if (Disabled || CurveData is not { Length: 16 or 20 })
             return;
 
         if (_preview != null)
@@ -367,27 +391,25 @@ public class FanCurveChart : Control
     internal static byte[] MovePoint(byte[] curve, int index, int temp, int fan, bool shiftHeld)
     {
         var data = (byte[])curve.Clone();
-        // A speed-only move keeps the temperatures, also equal ones from the firmware.
+        int n = data.Length / 2;
         if (temp != data[index])
         {
-            // Leave one degree for each point on either side.
-            temp = Math.Clamp(temp, TempMin + index, TempMax - (PointCount - 1 - index));
-            MoveLevel(data.AsSpan(0, PointCount), index, temp, 1);
+            temp = Math.Clamp(temp, TempMin + index, TempMax - (n - 1 - index));
+            MoveLevel(data.AsSpan(0, n), index, temp, 1);
         }
         fan = Math.Clamp(fan, FanMin, FanMax);
 
-        // SHIFT-drag: move all fan points by the same delta (upstream 667a3ea5)
         if (shiftHeld)
         {
-            int delta = fan - data[8 + index];
-            for (int i = 0; i < PointCount; i++)
+            int delta = fan - data[n + index];
+            for (int i = 0; i < n; i++)
             {
-                int newFan = Math.Clamp(data[8 + i] + delta, FanMin, FanMax);
-                data[8 + i] = (byte)newFan;
+                int newFan = Math.Clamp(data[n + i] + delta, FanMin, FanMax);
+                data[n + i] = (byte)newFan;
             }
         }
         else
-            MoveLevel(data.AsSpan(PointCount), index, fan, 0);
+            MoveLevel(data.AsSpan(n), index, fan, 0);
 
         return data;
     }
@@ -408,8 +430,11 @@ public class FanCurveChart : Control
         return new Rect(ChartMargin, 10, Bounds.Width - ChartMargin - 10, Bounds.Height - ChartMargin - 10);
     }
 
-    private static Point MapPoint(byte[] data, int index, Rect area) =>
-        new(MapTempToX(data[index], area), MapFanToY(data[8 + index], area));
+    private static Point MapPoint(byte[] data, int index, Rect area)
+    {
+        int n = data.Length / 2;
+        return new(MapTempToX(data[index], area), MapFanToY(data[n + index], area));
+    }
 
     private static double MapTempToX(int temp, Rect area)
     {
@@ -437,16 +462,17 @@ public class FanCurveChart : Control
 
     private int FindClosestPoint(Point mouse, Rect area)
     {
-        if (CurveData is not { Length: 16 })
+        if (CurveData is not { Length: 16 or 20 })
             return -1;
 
         double minDist = PointRadius * 4; // Max grab distance
         int closest = -1;
 
-        for (int i = 0; i < PointCount; i++)
+        int n = CurveData.Length / 2;
+        for (int i = 0; i < n; i++)
         {
             double px = MapTempToX(CurveData[i], area);
-            double py = MapFanToY(CurveData[8 + i], area);
+            double py = MapFanToY(CurveData[n + i], area);
 
             double dist = Math.Sqrt(Math.Pow(mouse.X - px, 2) + Math.Pow(mouse.Y - py, 2));
             if (dist < minDist)
