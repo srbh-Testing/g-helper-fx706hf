@@ -71,6 +71,38 @@ public static class IntelRapl
         return true;
     }
 
+    /// <summary>Re-apply saved PL1/PL2 and Intel turbo state after S3/s2idle suspend resume.</summary>
+    public static void ReapplyCurrentMode()
+    {
+        try
+        {
+            int mode = AppConfig.Get("performance_mode", 0);
+            if (AppConfig.IsMode("auto_apply_power"))
+            {
+                int pl1 = AppConfig.Get($"limit_slow_{mode}", -1);
+                int pl2 = AppConfig.Get($"limit_fast_{mode}", -1);
+                if (pl1 > 0) TrySetPpt("ppt_pl1_spl", pl1);
+                if (pl2 > 0) TrySetPpt("ppt_pl2_sppt", pl2);
+            }
+
+            int boost = AppConfig.Get($"auto_boost_{mode}", -1);
+            const string noTurboPath = "/sys/devices/system/cpu/intel_pstate/no_turbo";
+            if (boost >= 0 && File.Exists(noTurboPath))
+            {
+                string want = boost == 0 ? "1" : "0";
+                if (File.ReadAllText(noTurboPath).Trim() != want)
+                {
+                    File.WriteAllText(noTurboPath, want);
+                    Logger.WriteLine($"IntelRapl: resume restored no_turbo={want} (mode {mode})");
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Logger.WriteLine($"IntelRapl: resume reapply failed: {ex.Message}");
+        }
+    }
+
     private static bool WriteUw(string path, long uw)
     {
         try

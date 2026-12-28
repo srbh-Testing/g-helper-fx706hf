@@ -1317,6 +1317,19 @@ public class App : Application
         try
         {
             Battery.BatteryControl.AutoBattery();
+
+            // FX706HF: EC/BIOS resets RAPL PL1/PL2, no_turbo, and manual fan mode across S3 sleep.
+            Task.Run(async () =>
+            {
+                await Task.Delay(2000);
+                (Wmi as GHelper.Linux.Platform.Linux.LinuxAsusWmi)?.ForgetPptWrites();
+                Platform.Linux.IntelRapl.ReapplyCurrentMode();
+                if (Fan.ManualFanService.Enabled)
+                {
+                    Fan.ManualFanService.Stop();
+                    Fan.ManualFanService.Sync();
+                }
+            });
             AnimeMatrix?.SetDevice(true);
 
             // Restore panel overdrive from saved config.
