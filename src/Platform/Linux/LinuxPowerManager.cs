@@ -1,3 +1,5 @@
+using Tmds.DBus.Protocol;
+
 namespace GHelper.Linux.Platform.Linux;
 
 /// <summary>
@@ -12,7 +14,12 @@ public class LinuxPowerManager : IPowerManager
     private volatile bool _powerMonitoring;
     private bool? _lastAcState;
 
+    private DBusConnection? _systemBus;
+    private IDisposable? _sleepSub;
+    private volatile bool _logindSleepActive;
+
     public event Action<bool>? PowerStateChanged;
+    public event Action? SystemSuspending;
     public event Action? SystemResumed;
     public event Action? MonitorSlept;
     public event Action? MonitorWoke;
@@ -43,13 +50,83 @@ public class LinuxPowerManager : IPowerManager
             IsBackground = true
         };
         _powerMonitorThread.Start();
+        _ = Task.Run(StartLogindSleepMonitorAsync);
         Helpers.Logger.WriteLine($"Power state monitoring started (AC={_lastAcState})");
     }
 
     public void StopPowerMonitoring()
     {
         _powerMonitoring = false;
+        _logindSleepActive = false;
+        try { _sleepSub?.Dispose(); } catch { }
+        _sleepSub = null;
+        try { _systemBus?.Dispose(); } catch { }
+        _systemBus = null;
         _powerMonitorThread?.Join(500);
+    }
+
+    private async Task StartLogindSleepMonitorAsync()
+    {
+        try
+        {
+            string? addr = DBusAddress.System;
+            if (string.IsNullOrEmpty(addr))
+                return;
+
+            var conn = new DBusConnection(addr);
+            await conn.ConnectAsync().ConfigureAwait(false);
+            if (!_powerMonitoring)
+            {
+                conn.Dispose();
+                return;
+            }
+
+            var rule = new MatchRule
+            {
+                Type = MessageType.Signal,
+                Sender = "org.freedesktop.login1",
+                Path = "/org/freedesktop/login1",
+                Interface = "org.freedesktop.login1.Manager",
+                Member = "PrepareForSleep"
+            };
+
+            var sub = await conn.AddMatchAsync(
+                rule,
+                static (Message m, object? _) => m.GetBodyReader().ReadBool(),
+                (Notification<bool> n) =>
+                {
+                    if (!n.HasValue || !_powerMonitoring)
+                        return;
+                    bool enteringSleep = n.Value;
+                    try
+                    {
+                        if (enteringSleep)
+                        {
+                            Helpers.Logger.WriteLine("System Suspending (logind PrepareForSleep)");
+                            SystemSuspending?.Invoke();
+                        }
+                        else
+                        {
+                            Helpers.Logger.WriteLine("System Resume (logind PrepareForSleep)");
+                            SystemResumed?.Invoke();
+                        }
+                    }
+                    catch (Exception cbEx)
+                    {
+                        Helpers.Logger.WriteLine($"PrepareForSleep handler error: {cbEx.Message}");
+                    }
+                }).ConfigureAwait(false);
+
+            _systemBus = conn;
+            _sleepSub = sub;
+            _logindSleepActive = true;
+            Helpers.Logger.WriteLine("Logind PrepareForSleep D-Bus monitor active");
+        }
+        catch (Exception ex)
+        {
+            _logindSleepActive = false;
+            Helpers.Logger.WriteLine($"Logind D-Bus monitor unavailable (using wall-clock fallback): {ex.Message}");
+        }
     }
 
     private void PowerMonitorLoop()
@@ -70,7 +147,7 @@ public class LinuxPowerManager : IPowerManager
                 // is CLOCK_MONOTONIC on Linux, which stops during suspend, so it
                 // cannot be used here.
                 long nowWallMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-                if (nowWallMs - lastWallMs > PollIntervalMs + SuspendGapThresholdMs)
+                if (!_logindSleepActive && nowWallMs - lastWallMs > PollIntervalMs + SuspendGapThresholdMs)
                 {
                     Helpers.Logger.WriteLine($"System Resume (slept ~{(nowWallMs - lastWallMs) / 1000}s)");
                     SystemResumed?.Invoke();

@@ -184,12 +184,14 @@ public sealed class FakePowerManager : IPowerManager
     public int GetBatteryDrainRate() => 0;
     public int GetBatteryHealth() => 100;
     public event Action<bool>? PowerStateChanged;
+    public event Action? SystemSuspending;
     public event Action? SystemResumed;
     public event Action? MonitorSlept;
     public event Action? MonitorWoke;
     public void StartPowerMonitoring() { }
     public void StopPowerMonitoring() { }
     public void TriggerPowerStateChanged(bool onAc) => PowerStateChanged?.Invoke(onAc);
+    public void TriggerSystemSuspending() => SystemSuspending?.Invoke();
     public void TriggerMonitorSlept() => MonitorSlept?.Invoke();
     public void TriggerMonitorWoke() => MonitorWoke?.Invoke();
 }

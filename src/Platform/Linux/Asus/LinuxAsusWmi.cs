@@ -958,17 +958,29 @@ public class LinuxAsusWmi : IHardwareControl
 
     // Display
 
+    private bool _panelOdUnsupported;
+
     public bool GetPanelOverdrive()
     {
+        if (_panelOdUnsupported)
+            return false;
         // AsusAttributes.PanelOd handles the alias: panel_od (legacy) → panel_overdrive (fw-attr)
         var path = SysfsHelper.ResolveAttrPath(AsusAttributes.PanelOd, SysfsHelper.AsusWmiPlatform);
         if (path == null)
             return false;
-        return SysfsHelper.ReadInt(path, 0) == 1;
+        int val = SysfsHelper.ReadInt(path, -1);
+        if (val < 0)
+        {
+            _panelOdUnsupported = true;
+            return false;
+        }
+        return val == 1;
     }
 
     public bool SetPanelOverdrive(bool enabled)
     {
+        if (_panelOdUnsupported)
+            return false;
         var path = SysfsHelper.ResolveAttrPath(AsusAttributes.PanelOd, SysfsHelper.AsusWmiPlatform);
         if (path == null)
             return false;

@@ -50,6 +50,11 @@ public interface IPowerManager
     event Action<bool>? PowerStateChanged;
 
     /// <summary>
+    /// Fired immediately before the system enters suspend (via logind PrepareForSleep).
+    /// </summary>
+    event Action? SystemSuspending;
+
+    /// <summary>
     /// Fired after the system wakes from suspend. Some ASUS firmware resets
     /// the battery charge limit on resume, so subscribers re-apply settings.
     /// </summary>

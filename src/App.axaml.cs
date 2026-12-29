@@ -353,6 +353,7 @@ public class App : Application
             if (Power != null)
             {
                 Power.PowerStateChanged += OnPowerStateChanged;
+                Power.SystemSuspending += OnSystemSuspending;
                 Power.SystemResumed += OnSystemResumed;
                 Power.MonitorSlept += OnMonitorSlept;
                 Power.MonitorWoke += OnMonitorWoke;
@@ -1315,22 +1316,66 @@ public class App : Application
     /// Re-apply settings after system suspend resume. Some firmware resets
     /// the battery charge limit and some HID device modes drop across suspend.
     /// </summary>
+    private readonly object _resumeLock = new();
+    private CancellationTokenSource? _resumeCts;
+
+    private void OnSystemSuspending()
+    {
+        try
+        {
+            lock (_resumeLock)
+            {
+                _resumeCts?.Cancel();
+                _resumeCts?.Dispose();
+                _resumeCts = null;
+            }
+            if (Fan.ManualFanService.Running)
+                Fan.ManualFanService.Stop();
+        }
+        catch (Exception ex)
+        {
+            Helpers.Logger.WriteLine($"OnSystemSuspending error: {ex.Message}");
+        }
+    }
+
     private void OnSystemResumed()
     {
         try
         {
             Battery.BatteryControl.AutoBattery();
 
-            // FX706HF: EC/BIOS resets RAPL PL1/PL2, no_turbo, and manual fan mode across S3 sleep.
+            CancellationToken resumeToken;
+            lock (_resumeLock)
+            {
+                _resumeCts?.Cancel();
+                _resumeCts?.Dispose();
+                _resumeCts = new CancellationTokenSource();
+                resumeToken = _resumeCts.Token;
+            }
+
+            // FX706HF: EC/BIOS can reset RAPL PL1/PL2, no_turbo, and manual fan mode across sleep.
+            // Debounce rapid lid cycles and give EC/PCIe 2.5s to settle before re-applying.
             Task.Run(async () =>
             {
-                await Task.Delay(2000);
-                (Wmi as GHelper.Linux.Platform.Linux.LinuxAsusWmi)?.ForgetPptWrites();
-                Platform.Linux.IntelRapl.ReapplyCurrentMode();
-                if (Fan.ManualFanService.Enabled)
+                try
                 {
-                    Fan.ManualFanService.Stop();
-                    Fan.ManualFanService.Sync();
+                    await Task.Delay(2500, resumeToken);
+                    (Wmi as GHelper.Linux.Platform.Linux.LinuxAsusWmi)?.ForgetPptWrites();
+                    Platform.Linux.IntelRapl.ReapplyCurrentMode();
+                    if (Fan.ManualFanService.Enabled)
+                    {
+                        if (Fan.ManualFanService.Running)
+                        {
+                            Fan.ManualFanService.Stop();
+                            await Task.Delay(500, resumeToken);
+                        }
+                        Fan.ManualFanService.Sync();
+                    }
+                }
+                catch (OperationCanceledException) { }
+                catch (Exception ex)
+                {
+                    Helpers.Logger.WriteLine($"Post-resume reapply error: {ex.Message}");
                 }
             });
             AnimeMatrix?.SetDevice(true);
