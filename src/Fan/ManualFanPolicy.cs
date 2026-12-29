@@ -116,7 +116,7 @@ public sealed class ManualFanPolicy
 
             byte[] fanCurve = curve(fan);
             double src = fan == 1 ? gpuSrc : cpuSrc;
-            int minSpin = fan == 1 ? MinSpinGpuPct : MinSpinCpuPct;
+            int minSpin = Math.Clamp(Helpers.AppConfig.Get($"fan_min_spin_{fan}", fan == 1 ? MinSpinGpuPct : MinSpinCpuPct), 5, 25);
             int target = (int)Math.Clamp(Math.Round(InterpolateLinear(fanCurve, src)), 0, 100);
             int prev = _lastDuty[fan];
 

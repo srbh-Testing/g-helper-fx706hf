@@ -74,6 +74,7 @@ public static class IntelRapl
     /// <summary>Re-apply saved PL1/PL2 and Intel turbo state after S3/s2idle suspend resume.</summary>
     public static void ReapplyCurrentMode()
     {
+        CpuFreqCap.ApplyForCurrentMode();
         try
         {
             int mode = AppConfig.Get("performance_mode", 0);

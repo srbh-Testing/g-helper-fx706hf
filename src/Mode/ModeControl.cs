@@ -259,6 +259,7 @@ public class ModeControl
             {
                 App.Power?.SetCpuBoost(autoBoost == 1);
             }
+            Platform.Linux.CpuFreqCap.ApplyForCurrentMode();
 
             // ASPM - on by default. No UI (kernel writes often blocked by
             // built-in pcie_aspm config). Auto-derived: powersave for Silent,

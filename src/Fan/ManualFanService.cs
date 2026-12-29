@@ -32,6 +32,7 @@ public static class ManualFanService
 
     public static bool Enabled => AppConfig.Is(ConfigKey);
     public static bool Running { get; private set; }
+    public static bool IsCalibrating { get; private set; }
 
     /// <summary>Fans window text: duties while running, the reason when it
     /// could not start, "" when stopped.</summary>
@@ -111,7 +112,7 @@ public static class ManualFanService
 
     private static void Tick()
     {
-        if (_busy || !Running)
+        if (_busy || !Running || IsCalibrating)
             return;
         _busy = true;
         try
@@ -176,6 +177,162 @@ public static class ManualFanService
             }
             return $"{name} {d}%";
         })));
+    }
+
+    /// <summary>
+    /// Auto-calibrate FX706HF fans: sweeps low PWM to detect exact min-spin duty%
+    /// for each fan, then measures real 100% max RPM and saves both to config.json.
+    /// </summary>
+    public static bool CalibrateAsync(Action? onComplete = null)
+    {
+        bool wasRunning;
+        lock (_lock)
+        {
+            if (IsCalibrating)
+                return false;
+            IsCalibrating = true;
+            wasRunning = Running;
+            if (wasRunning)
+                _timer?.Stop();
+        }
+
+        _ = Task.Run(() => RunCalibration(wasRunning, onComplete));
+        return true;
+    }
+
+    private static void RunCalibration(bool wasRunning, Action? onComplete)
+    {
+        EcFanChannel? tempChannel = null;
+        try
+        {
+            if (App.Wmi is not LinuxAsusWmi wmi)
+            {
+                Status("Calibration failed: WMI unavailable");
+                return;
+            }
+
+            EcFanChannel? channel;
+            lock (_lock)
+            {
+                channel = wasRunning ? _channel : null;
+            }
+
+            if (channel == null)
+            {
+                tempChannel = EcFanChannel.Open(true, wmi.GetFanRpm(0), out _);
+                channel = tempChannel;
+            }
+
+            if (channel == null)
+            {
+                Status("Calibration failed: EC access denied");
+                return;
+            }
+
+            int totalFans = Math.Max(1, channel.Probe.Fans);
+            int tracked = Math.Min(totalFans, 2);
+
+            bool SendAll(int pct)
+            {
+                int pwm = pct <= 0 ? 0 : Math.Clamp((int)Math.Round(pct * 255.0 / 100.0), 0, 255);
+                var arr = new int[totalFans];
+                Array.Fill(arr, pwm);
+                return channel.Set(arr);
+            }
+
+            // Phase 1: Stop fans to 0 RPM (3s)
+            Status("Calibrating: stopping fans...");
+            for (int i = 0; i < 3; i++)
+            {
+                SendAll(0);
+                Thread.Sleep(1000);
+            }
+
+            // Phase 2: Find exact min-spin duty% (6% -> 22% step 2%)
+            int[] minSpin = new int[tracked];
+            for (int pct = 6; pct <= 22; pct += 2)
+            {
+                SendAll(pct);
+                Status($"Calibrating min RPM ({pct}%)...");
+                Thread.Sleep(2200);
+
+                bool allFound = true;
+                for (int f = 0; f < tracked; f++)
+                {
+                    if (minSpin[f] == 0)
+                    {
+                        int rpm = wmi.GetFanRpm(f);
+                        if (rpm >= 300)
+                        {
+                            minSpin[f] = pct;
+                            Logger.WriteLine($"ManualFan calibrate: fan[{f}] min spin = {pct}% ({rpm} RPM)");
+                        }
+                        else
+                        {
+                            allFound = false;
+                        }
+                    }
+                }
+                if (allFound)
+                    break;
+            }
+
+            for (int f = 0; f < tracked; f++)
+            {
+                if (minSpin[f] == 0)
+                    minSpin[f] = f == 1 ? 8 : 12;
+                AppConfig.Set($"fan_min_spin_{f}", minSpin[f]);
+            }
+
+            // Phase 3: Measure real max RPM at 100% (7s)
+            int[] maxRpm = new int[tracked];
+            for (int s = 1; s <= 7; s++)
+            {
+                SendAll(100);
+                Thread.Sleep(1000);
+                for (int f = 0; f < tracked; f++)
+                {
+                    int rpm = wmi.GetFanRpm(f);
+                    if (rpm > maxRpm[f])
+                        maxRpm[f] = rpm;
+                }
+                string gpuStr = tracked > 1 ? $" / GPU {maxRpm[1]}" : "";
+                Status($"Calibrating max ({s}/7s): CPU {maxRpm[0]}{gpuStr} RPM");
+            }
+
+            for (int f = 0; f < tracked; f++)
+            {
+                if (maxRpm[f] >= 3000 && maxRpm[f] < 10000)
+                {
+                    FanSensorControl.SetFanMax(f, maxRpm[f]);
+                    Logger.WriteLine($"ManualFan calibrate: fan[{f}] max = {maxRpm[f]} RPM");
+                }
+            }
+
+            string minSummary = tracked > 1 ? $"{minSpin[0]}%/{minSpin[1]}%" : $"{minSpin[0]}%";
+            string maxSummary = tracked > 1 ? $"{maxRpm[0]}/{maxRpm[1]}" : $"{maxRpm[0]}";
+            Status($"Calibrated! Min {minSummary} | Max {maxSummary} RPM");
+            Thread.Sleep(2500);
+        }
+        catch (Exception ex)
+        {
+            Logger.WriteLine($"ManualFan calibration error: {ex.Message}");
+            Status($"Calibration error: {ex.Message}");
+        }
+        finally
+        {
+            lock (_lock)
+            {
+                tempChannel?.Dispose();
+                IsCalibrating = false;
+                if (wasRunning && Running)
+                {
+                    _policy = new ManualFanPolicy();
+                    _timer?.Start();
+                }
+            }
+            onComplete?.Invoke();
+        }
     }
 
     private static byte[] Curve(int fan)

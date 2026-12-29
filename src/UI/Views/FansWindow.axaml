@@ -101,6 +101,19 @@
                                     </StackPanel>
                                 </Grid>
 
+                                <Grid ColumnDefinitions="100,*" Margin="0,8,0,0">
+                                    <TextBlock Grid.Column="0" x:Name="labelCpuFreqCapLabel" Text="CPU Freq Cap"
+                                               Classes="label-dim" VerticalAlignment="Center" />
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4">
+                                        <Button x:Name="buttonFreqLow" Classes="ghelper"
+                                                Content="Low (2.7)" Click="ButtonFreqLow_Click" />
+                                        <Button x:Name="buttonFreqMid" Classes="ghelper"
+                                                Content="Mid (3.4)" Click="ButtonFreqMid_Click" />
+                                        <Button x:Name="buttonFreqHigh" Classes="ghelper"
+                                                Content="High (4.5)" Click="ButtonFreqHigh_Click" />
+                                    </StackPanel>
+                                </Grid>
+
                                 <CheckBox x:Name="checkApplyPower"
                                           Content="{i18n:Label auto_apply_power_limits}"
                                           ToolTip.Tip=""
@@ -570,6 +583,8 @@
                                 Content="{i18n:Label reset}" Click="ButtonReset_Click" />
                         <Button x:Name="buttonDisable" Classes="ghelper"
                                 Content="{i18n:Label disable}" Click="ButtonDisable_Click" />
+                        <Button x:Name="buttonCalibrate" Classes="ghelper"
+                                Content="Calibrate" Click="ButtonCalibrate_Click" />
                         <CheckBox x:Name="checkApplyFans"
                                   Content="{i18n:Label auto_apply}" Margin="8,0,0,0"
                                   VerticalAlignment="Center"

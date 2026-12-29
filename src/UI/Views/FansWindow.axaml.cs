@@ -1509,19 +1509,68 @@ public partial class FansWindow : Window
         buttonBoostOff.BorderThickness = new Avalonia.Thickness(2);
     }
 
+    private void RefreshFreqCapButtons()
+    {
+        int cap = GHelper.Linux.Platform.Linux.CpuFreqCap.GetConfiguredMhz();
+        var t = new Avalonia.Thickness(2);
+        buttonFreqLow.BorderBrush = cap <= GHelper.Linux.Platform.Linux.CpuFreqCap.LowMhz ? AccentBrush : TransparentBrush;
+        buttonFreqLow.BorderThickness = t;
+        buttonFreqMid.BorderBrush = cap == GHelper.Linux.Platform.Linux.CpuFreqCap.MidMhz ? AccentBrush : TransparentBrush;
+        buttonFreqMid.BorderThickness = t;
+        buttonFreqHigh.BorderBrush = cap >= GHelper.Linux.Platform.Linux.CpuFreqCap.HighMhz ? AccentBrush : TransparentBrush;
+        buttonFreqHigh.BorderThickness = t;
+    }
+
+    private void ApplyFreqCapPreset(int mhz)
+    {
+        bool boostOn = mhz > GHelper.Linux.Platform.Linux.CpuFreqCap.LowMhz;
+        Helpers.AppConfig.SetMode(GHelper.Linux.Platform.Linux.CpuFreqCap.ConfigKey, mhz);
+        Helpers.AppConfig.SetMode("auto_boost", boostOn ? 1 : 0);
+        App.Power?.SetCpuBoost(boostOn);
+        Task.Run(() => GHelper.Linux.Platform.Linux.CpuFreqCap.Apply(mhz));
+        SetBoostButtonState(boostOn);
+        RefreshFreqCapButtons();
+    }
+
+    private void ButtonFreqLow_Click(object? sender, RoutedEventArgs e)
+        => ApplyFreqCapPreset(GHelper.Linux.Platform.Linux.CpuFreqCap.LowMhz);
+
+    private void ButtonFreqMid_Click(object? sender, RoutedEventArgs e)
+        => ApplyFreqCapPreset(GHelper.Linux.Platform.Linux.CpuFreqCap.MidMhz);
+
+    private void ButtonFreqHigh_Click(object? sender, RoutedEventArgs e)
+        => ApplyFreqCapPreset(GHelper.Linux.Platform.Linux.CpuFreqCap.HighMhz);
+
+    private void ButtonCalibrate_Click(object? sender, RoutedEventArgs e)
+    {
+        if (Fan.ManualFanService.IsCalibrating)
+            return;
+
+        buttonCalibrate.IsEnabled = false;
+        buttonCalibrate.Content = "Calibrating...";
+        labelManualFanStatus.IsVisible = true;
+
+        Fan.ManualFanService.CalibrateAsync(() =>
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                buttonCalibrate.IsEnabled = true;
+                buttonCalibrate.Content = "Calibrate";
+                LoadFanCurves();
+            });
+        });
+    }
+
     private void ButtonBoostOn_Click(object? sender, RoutedEventArgs e)
     {
-        App.Power?.SetCpuBoost(true);
-        Helpers.AppConfig.SetMode("auto_boost", 1);
-        SetBoostButtonState(true);
+        int cap = Helpers.AppConfig.GetMode(GHelper.Linux.Platform.Linux.CpuFreqCap.ConfigKey);
+        if (cap <= GHelper.Linux.Platform.Linux.CpuFreqCap.LowMhz)
+            cap = GHelper.Linux.Platform.Linux.CpuFreqCap.HighMhz;
+        ApplyFreqCapPreset(cap);
     }
 
     private void ButtonBoostOff_Click(object? sender, RoutedEventArgs e)
-    {
-        App.Power?.SetCpuBoost(false);
-        Helpers.AppConfig.SetMode("auto_boost", 0);
-        SetBoostButtonState(false);
-    }
+        => ApplyFreqCapPreset(GHelper.Linux.Platform.Linux.CpuFreqCap.LowMhz);
 
     // Sensor refresh
 
