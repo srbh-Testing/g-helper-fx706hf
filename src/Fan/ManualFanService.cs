@@ -22,9 +22,15 @@ public static class ManualFanService
     private const int TempGpuDevId = 0x00120097;
 
     private static readonly object _lock = new();
+    private static readonly int[] RecoveryBackoffMs = [4000, 8000, 15000, 30000, 60000];
     private static System.Timers.Timer? _timer;
     private static bool _busy;
-    private static bool _unsupported; // probe failed once, do not respawn on every mode change
+    private static bool _unsupported; // confirmed unsupported after repeated failures
+    private static bool _everOpened;
+    private static int _openFailures;
+    private static int _recoveryAttempts;
+    private static int _healthyTicks;
+    private static CancellationTokenSource? _recoveryCts;
     private static EcFanChannel? _channel;
     private static ManualFanPolicy _policy = new();
     private static int _fans;
@@ -46,7 +52,11 @@ public static class ManualFanService
         lock (_lock)
         {
             if (interactive)
+            {
                 _unsupported = false;
+                _openFailures = 0;
+                _recoveryAttempts = 0;
+            }
             if (!Enabled || !AppConfig.IsMode("auto_apply_fans"))
             {
                 Stop();
@@ -69,8 +79,21 @@ public static class ManualFanService
 
         var channel = EcFanChannel.Open(interactive, wmi.GetFanRpm(0), out bool authFailed);
         if (channel == null)
-            return Fail(unsupported: !authFailed);
+        {
+            if (authFailed)
+                return Fail(unsupported: false);
+            if (!interactive && (_everOpened || ++_openFailures < 3))
+            {
+                ScheduleRecoveryLocked("helper open failed transiently");
+                return false;
+            }
+            return Fail(unsupported: true);
+        }
 
+        CancelRecoveryLocked();
+        _everOpened = true;
+        _openFailures = 0;
+        _healthyTicks = 0;
         _channel = channel;
         _fans = channel.Probe.Fans;
         _policy = new ManualFanPolicy();
@@ -95,17 +118,71 @@ public static class ManualFanService
     {
         lock (_lock)
         {
-            if (!Running)
-                return;
-            Running = false;
-            _timer?.Stop();
-            _timer?.Dispose();
-            _timer = null;
-            _channel?.Dispose();
-            _channel = null;
-            Status("");
-            Logger.WriteLine("ManualFan: stopped");
+            CancelRecoveryLocked();
+            _recoveryAttempts = 0;
+            StopInternalLocked(asyncDispose: false);
         }
+    }
+
+    private static void CancelRecoveryLocked()
+    {
+        try { _recoveryCts?.Cancel(); } catch { }
+        try { _recoveryCts?.Dispose(); } catch { }
+        _recoveryCts = null;
+    }
+
+    private static void StopInternalLocked(bool asyncDispose)
+    {
+        if (!Running)
+            return;
+        Running = false;
+        _timer?.Stop();
+        _timer?.Dispose();
+        _timer = null;
+        var oldChannel = _channel;
+        _channel = null;
+        Status("");
+        if (oldChannel != null)
+        {
+            if (asyncDispose)
+                _ = Task.Run(() => { try { oldChannel.Dispose(); } catch { } });
+            else
+                oldChannel.Dispose();
+        }
+        Logger.WriteLine("ManualFan: stopped");
+    }
+
+    private static void ScheduleRecoveryLocked(string reason)
+    {
+        StopInternalLocked(asyncDispose: true);
+        if (!Enabled || !AppConfig.IsMode("auto_apply_fans"))
+            return;
+        if (_recoveryAttempts >= RecoveryBackoffMs.Length)
+        {
+            Logger.WriteLine($"ManualFan: {reason}, giving up after {_recoveryAttempts} retries (fans handed to BIOS)");
+            return;
+        }
+
+        int delayMs = RecoveryBackoffMs[_recoveryAttempts++];
+        CancelRecoveryLocked();
+        var cts = new CancellationTokenSource();
+        _recoveryCts = cts;
+        var token = cts.Token;
+        Logger.WriteLine($"ManualFan: {reason}, retrying in {delayMs / 1000}s (attempt {_recoveryAttempts}/{RecoveryBackoffMs.Length})");
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(delayMs, token);
+                if (!token.IsCancellationRequested)
+                    Sync(interactive: false);
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex)
+            {
+                Logger.WriteLine($"ManualFan: recovery error: {ex.Message}");
+            }
+        });
     }
 
     private static void Status(string text) => StatusChanged?.Invoke(text);
@@ -148,9 +225,8 @@ public static class ManualFanService
 
         if (step.GiveBack)
         {
-            // no CPU temp = flying blind, give the fans back
-            Logger.WriteLine("ManualFan: CPU temp unavailable, stopping");
-            Task.Run(Stop);
+            // no CPU temp = flying blind, give the fans back and retry shortly
+            ScheduleRecoveryLocked("CPU temp unavailable");
             return;
         }
         if (step.Duty == null)
@@ -159,13 +235,12 @@ public static class ManualFanService
         if (!channel.Set(step.Duty.Select(d => (d <= 0 ? 0 : Math.Clamp((int)Math.Round(d * 255.0 / 100.0), 0, 255))).ToArray()))
         {
             if (!channel.Alive || ++_errors >= MaxHelperErrors)
-            {
-                Logger.WriteLine("ManualFan: EC not answering, stopping");
-                Task.Run(Stop);
-            }
+                ScheduleRecoveryLocked("EC not answering");
             return;
         }
         _errors = 0;
+        if (++_healthyTicks >= 10)
+            _recoveryAttempts = 0;
         Status(string.Join("   ", step.Duty.Select((d, fan) =>
         {
             string name = fan == 0 ? "CPU" : fan == 1 ? "GPU" : "Mid";

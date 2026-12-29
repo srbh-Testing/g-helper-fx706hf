@@ -24,14 +24,13 @@ public sealed class ManualFanPolicy
 
     private const int MaxTempFailures = 3;
     private const double TempRiseDeadbandC = 0.8;
-    private const double TempFallDeadbandC = 1.5;
-    private const int CooldownHoldTicks = 5;        // 5 * 750ms = 3.75s hold before stepping down
+    private const int CooldownHoldTicks = 3;        // 3 * 1000ms = 3s hold before stepping down
     private const double ZeroRpmHysteresisC = 2.0;  // 2 C below turn-on so idle actually turns off
     private const int DutyDeadbandPct = 1;
-    private const int MaxRampUpPerTick = 2;         // ~150 RPM per 0.75s tick
-    private const int FastRampUpPerTick = 4;        // ~300 RPM/tick when gap > 15%
+    private const int MaxRampUpPerTick = 3;         // responsive spin-up at 1s tick
+    private const int FastRampUpPerTick = 5;        // fast ramp when gap > 15%
     private const int FastRampThresholdPct = 15;
-    private const int MaxRampDownPerTick = 1;       // ~75 RPM per 0.75s tick (calm spin-down)
+    private const int MaxRampDownPerTick = 2;       // smooth spin-down without feeling stuck
 
     // Calibrated on FX706HF pwm sweep: CPU spins cleanly at ~31/255 (12%), GPU at ~20/255 (8%)
     private const int MinSpinCpuPct = 12;
@@ -61,7 +60,7 @@ public sealed class ManualFanPolicy
 
         int window = Math.Clamp(blend.Window, 1, 30);
         double alphaUp = Math.Clamp(2.2 / (window + 2.0), 0.25, 0.55);
-        double alphaDown = Math.Clamp(0.75 / (window + 1.5), 0.07, 0.16);
+        double alphaDown = Math.Clamp(1.4 / (window + 2.0), 0.15, 0.35);
 
         // Stage 1 + 2 + 3: Median3 -> Asymmetric EMA -> Deadband + Cooldown Hold
         double medCpu = PushAndMedian3(_rawCpu, cpu);
@@ -242,7 +241,7 @@ public sealed class ManualFanPolicy
             return ema;
         }
 
-        if (ema <= eff - TempFallDeadbandC)
+        if (ema < eff)
         {
             if (holdTicks > 0)
             {
@@ -252,8 +251,6 @@ public sealed class ManualFanPolicy
             return ema;
         }
 
-        if (ema < eff && holdTicks > 0)
-            holdTicks--;
         return eff;
     }
 }
