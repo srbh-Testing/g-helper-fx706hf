@@ -49,7 +49,7 @@ public class LinuxNvidiaGpuControl : IGpuControl
     public string? GetGpuName() => _gpuName;
 
     // one nvml-temp spawn per second, shared by every temperature reader
-    private const int NvmlTempCacheMs = 1000;
+    private const int NvmlTempCacheMs = 3000;
     private static long _nvmlTempAt = -NvmlTempCacheMs;
     private static int _nvmlTemp = -1;
 

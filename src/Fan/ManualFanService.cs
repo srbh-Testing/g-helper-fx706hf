@@ -16,7 +16,7 @@ public static class ManualFanService
 {
     public const string ConfigKey = "fan_manual";
 
-    private const int TickMs = 750;
+    private const int TickMs = 1000;
     private const int MaxHelperErrors = 5;
     private const int TempCpuDevId = 0x00120094;
     private const int TempGpuDevId = 0x00120097;
