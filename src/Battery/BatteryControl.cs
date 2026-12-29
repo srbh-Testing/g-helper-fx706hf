@@ -112,19 +112,23 @@ public static class BatteryControl
             limit = limit <= cap ? cap : 100;
         }
 
-        bool ok = App.Wmi?.SetBatteryChargeLimit(limit) ?? false;
-
-        if (ok)
+        int current = App.Wmi?.GetBatteryChargeLimit() ?? -1;
+        if (current != limit)
         {
-            // Re-read actual (firmware may have clamped further)
-            int actual = App.Wmi?.GetBatteryChargeLimit() ?? limit;
-            if (actual > 0)
-                limit = actual;
+            bool ok = App.Wmi?.SetBatteryChargeLimit(limit) ?? false;
+
+            if (ok)
+            {
+                // Re-read actual (firmware may have clamped further)
+                int actual = App.Wmi?.GetBatteryChargeLimit() ?? limit;
+                if (actual > 0)
+                    limit = actual;
+            }
+            Logger.WriteLine($"BatteryControl: charge limit set to {limit}%");
         }
 
         AppConfig.Set(KeyChargeLimit, limit);
         ChargeFull = false;
-        Logger.WriteLine($"BatteryControl: charge limit set to {limit}%");
         return limit;
     }
 

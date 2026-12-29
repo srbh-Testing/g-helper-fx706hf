@@ -44,10 +44,10 @@ public static class CpuFreqCap
             bool allowTurbo = mhz > LowMhz;
 
             // Keep max_perf_pct at 100 so scaling_max_freq is the single source of truth
-            TryWrite(MaxPerfPath, "100");
-            TryWrite(NoTurboPath, allowTurbo ? "0" : "1");
+            bool maxPerfChanged = TryWrite(MaxPerfPath, "100");
+            bool turboChanged = TryWrite(NoTurboPath, allowTurbo ? "0" : "1");
 
-            if (allowTurbo)
+            if (allowTurbo && turboChanged)
                 Thread.Sleep(50); // let intel_pstate refresh cpuinfo_max_freq to 4500000 kHz
 
             long targetKhz = mhz * 1000L;
@@ -73,7 +73,8 @@ public static class CpuFreqCap
                     updated++;
             }
 
-            Logger.WriteLine($"CpuFreqCap: applied {mhz} MHz (turbo={(allowTurbo ? "on" : "off")}, cpus={updated})");
+            if (maxPerfChanged || turboChanged || updated > 0)
+                Logger.WriteLine($"CpuFreqCap: applied {mhz} MHz (turbo={(allowTurbo ? "on" : "off")}, cpus={updated})");
         }
         catch (Exception ex)
         {
@@ -85,11 +86,12 @@ public static class CpuFreqCap
     {
         try
         {
-            if (File.Exists(path))
-            {
-                File.WriteAllText(path, val);
-                return true;
-            }
+            if (!File.Exists(path))
+                return false;
+            if (File.ReadAllText(path).Trim() == val)
+                return false;
+            File.WriteAllText(path, val);
+            return true;
         }
         catch { }
         return false;

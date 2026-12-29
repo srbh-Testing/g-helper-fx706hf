@@ -48,6 +48,9 @@ public static class IntelRapl
             return false;
 
         int clamped = Math.Clamp(watts, 10, 120);
+        if (GetPpt(attribute) == clamped)
+            return true;
+
         long uw = clamped * 1_000_000L;
         if (!WriteUw(path, uw))
             return false;
