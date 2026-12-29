@@ -2,7 +2,7 @@ namespace GHelper.Linux.Fan;
 
 /// <summary>Temperature knobs: smoothing window (fan_hysteresis),
 /// own vs hotter sensor (fan_shift), fixed CPU/GPU mix (fan_avg, -1 = off).</summary>
-public readonly record struct FanBlend(int Window, int Shift, int Avg);
+public readonly record struct FanBlend(int Window, int Shift, int Avg, int RampUp = 3, int RampDown = 3);
 
 /// <summary>One tick: duty percent per fan (null = nothing to send), or
 /// GiveBack when the fans must go back to the BIOS.</summary>
@@ -59,19 +59,77 @@ public sealed class ManualFanPolicy
         Overheat = hottest >= OverheatOn || (Overheat && hottest >= OverheatOff);
 
         int window = Math.Clamp(blend.Window, 1, 30);
-        double alphaUp = Math.Clamp(2.2 / (window + 2.0), 0.25, 0.55);
-        double alphaDown = Math.Clamp(1.4 / (window + 2.0), 0.15, 0.35);
+        int rampUp = Math.Clamp(blend.RampUp, 1, 5);
+        int rampDown = Math.Clamp(blend.RampDown, 1, 5);
+
+        double alphaUp = rampUp switch
+        {
+            1 => 0.65,
+            2 => 0.45,
+            4 => 0.20,
+            5 => 0.12,
+            _ => Math.Clamp(2.2 / (window + 2.0), 0.25, 0.55)
+        };
+        double riseDeadband = rampUp switch
+        {
+            1 => 0.3,
+            2 => 0.5,
+            4 => 1.2,
+            5 => 1.8,
+            _ => TempRiseDeadbandC
+        };
+        int maxRampUp = rampUp switch
+        {
+            1 => 6,
+            2 => 4,
+            4 => 2,
+            5 => 1,
+            _ => MaxRampUpPerTick
+        };
+        int fastRampUp = rampUp switch
+        {
+            1 => 10,
+            2 => 7,
+            4 => 4,
+            5 => 2,
+            _ => FastRampUpPerTick
+        };
+
+        double alphaDown = rampDown switch
+        {
+            1 => 0.45,
+            2 => 0.30,
+            4 => 0.12,
+            5 => 0.07,
+            _ => Math.Clamp(1.4 / (window + 2.0), 0.15, 0.35)
+        };
+        int holdReset = rampDown switch
+        {
+            1 => 1,
+            2 => 2,
+            4 => 5,
+            5 => 8,
+            _ => CooldownHoldTicks
+        };
+        int maxRampDown = rampDown switch
+        {
+            1 => 5,
+            2 => 3,
+            4 => 1,
+            5 => 1,
+            _ => MaxRampDownPerTick
+        };
 
         // Stage 1 + 2 + 3: Median3 -> Asymmetric EMA -> Deadband + Cooldown Hold
         double medCpu = PushAndMedian3(_rawCpu, cpu);
         _emaCpu = Smooth(_emaCpu, medCpu, alphaUp, alphaDown);
-        _effCpu = UpdateEffective(_effCpu, _emaCpu, ref _cpuHold);
+        _effCpu = UpdateEffective(_effCpu, _emaCpu, ref _cpuHold, riseDeadband, holdReset);
 
         if (gpu > 0)
         {
             double medGpu = PushAndMedian3(_rawGpu, gpu);
             _emaGpu = Smooth(_emaGpu, medGpu, alphaUp, alphaDown);
-            _effGpu = UpdateEffective(_effGpu, _emaGpu, ref _gpuHold);
+            _effGpu = UpdateEffective(_effGpu, _emaGpu, ref _gpuHold, riseDeadband, holdReset);
         }
         else
         {
@@ -142,7 +200,7 @@ public sealed class ManualFanPolicy
                 if (target == 0)
                 {
                     // Smooth ramp down to minSpin, then turn off cleanly
-                    next = prev <= minSpin ? 0 : Math.Max(minSpin, prev - MaxRampDownPerTick);
+                    next = prev <= minSpin ? 0 : Math.Max(minSpin, prev - maxRampDown);
                 }
                 else if (Math.Abs(target - prev) < DutyDeadbandPct)
                 {
@@ -150,12 +208,12 @@ public sealed class ManualFanPolicy
                 }
                 else if (target > prev)
                 {
-                    int stepUp = (target - prev) > FastRampThresholdPct ? FastRampUpPerTick : MaxRampUpPerTick;
+                    int stepUp = (target - prev) > FastRampThresholdPct ? fastRampUp : maxRampUp;
                     next = Math.Min(target, prev + stepUp);
                 }
                 else
                 {
-                    next = Math.Max(target, prev - MaxRampDownPerTick);
+                    next = Math.Max(target, prev - maxRampDown);
                 }
             }
 
@@ -227,17 +285,17 @@ public sealed class ManualFanPolicy
         return current + alpha * (sample - current);
     }
 
-    private static double UpdateEffective(double eff, double ema, ref int holdTicks)
+    private static double UpdateEffective(double eff, double ema, ref int holdTicks, double riseDeadbandC, int holdResetTicks)
     {
         if (eff <= 0)
         {
-            holdTicks = CooldownHoldTicks;
+            holdTicks = holdResetTicks;
             return ema;
         }
 
-        if (ema >= eff + TempRiseDeadbandC)
+        if (ema >= eff + riseDeadbandC)
         {
-            holdTicks = CooldownHoldTicks;
+            holdTicks = holdResetTicks;
             return ema;
         }
 

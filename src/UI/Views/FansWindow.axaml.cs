@@ -91,8 +91,15 @@ public partial class FansWindow : Window
     {
         Dispatcher.UIThread.Post(() =>
         {
-            labelManualFanStatus.IsVisible = Fan.ManualFanService.Enabled;
+            bool manual = Fan.ManualFanService.Enabled;
+            labelManualFanStatus.IsVisible = manual;
             labelManualFanStatus.Text = text;
+            bool hwOk = _hysteresisDefaults.up > 0 && _hysteresisDefaults.down > 0;
+            bool wasVisible = panelHysteresis.IsVisible;
+            panelHysteresis.IsVisible = manual || hwOk;
+            gridFanShift.IsVisible = manual;
+            if (!wasVisible && panelHysteresis.IsVisible)
+                LoadHysteresisValues();
             UpdateDisabledState();
         });
     }
@@ -330,10 +337,21 @@ public partial class FansWindow : Window
     /// device does not respond.</summary>
     private void InitHysteresis()
     {
+        bool manual = Fan.ManualFanService.Enabled;
+        gridFanShift.IsVisible = manual;
+
         if (!Fan.FanHysteresis.IsChannelAvailable())
         {
-            panelHysteresis.IsVisible = false;
+            panelHysteresis.IsVisible = manual;
+            if (manual)
+                LoadHysteresisValues();
             return;
+        }
+
+        if (manual)
+        {
+            panelHysteresis.IsVisible = true;
+            LoadHysteresisValues();
         }
 
         Task.Run(() =>
@@ -342,14 +360,12 @@ public partial class FansWindow : Window
             Dispatcher.UIThread.Post(() =>
             {
                 _hysteresisDefaults = defaults;
-                if (defaults.up < 0 || defaults.down < 0)
-                {
-                    panelHysteresis.IsVisible = false;
-                    return;
-                }
-
-                panelHysteresis.IsVisible = true;
-                LoadHysteresisValues();
+                bool hwOk = defaults.up > 0 && defaults.down > 0;
+                bool show = hwOk || Fan.ManualFanService.Enabled;
+                panelHysteresis.IsVisible = show;
+                gridFanShift.IsVisible = Fan.ManualFanService.Enabled;
+                if (show)
+                    LoadHysteresisValues();
             });
         });
     }
@@ -371,6 +387,7 @@ public partial class FansWindow : Window
         _updatingHysteresis = true;
         sliderHysteresisUp.Value = Math.Clamp(up, Fan.FanHysteresis.Min, Fan.FanHysteresis.Max);
         sliderHysteresisDown.Value = Math.Clamp(down, Fan.FanHysteresis.Min, Fan.FanHysteresis.Max);
+        sliderFanShift.Value = Math.Clamp(Helpers.AppConfig.Get("fan_shift", 50), 0, 100);
         VisualiseHysteresis();
         _updatingHysteresis = false;
     }
@@ -379,6 +396,19 @@ public partial class FansWindow : Window
     {
         labelHysteresisUpValue.Text = HysteresisLabels[(int)sliderHysteresisUp.Value - 1];
         labelHysteresisDownValue.Text = HysteresisLabels[(int)sliderHysteresisDown.Value - 1];
+        if (labelFanShiftValue is not null)
+            labelFanShiftValue.Text = $"{(int)Math.Round(sliderFanShift.Value)}%";
+    }
+
+    private void SliderFanShift_ValueChanged(object? sender,
+        Avalonia.Controls.Primitives.RangeBaseValueChangedEventArgs e)
+    {
+        if (_updatingHysteresis || labelFanShiftValue is null)
+            return;
+
+        int shift = Math.Clamp((int)Math.Round(sliderFanShift.Value), 0, 100);
+        labelFanShiftValue.Text = $"{shift}%";
+        Helpers.AppConfig.Set("fan_shift", shift);
     }
 
     private void SliderHysteresis_ValueChanged(object? sender,
@@ -403,6 +433,8 @@ public partial class FansWindow : Window
 
     private void HysteresisDebounce_Elapsed(object? sender, System.Timers.ElapsedEventArgs e)
     {
+        if (!Fan.FanHysteresis.IsChannelAvailable())
+            return;
         int up = Helpers.AppConfig.GetMode("hysteresis_up");
         int down = Helpers.AppConfig.GetMode("hysteresis_down");
         if (up > 0 && down > 0)

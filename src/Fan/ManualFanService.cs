@@ -218,7 +218,14 @@ public static class ManualFanService
             return;
 
         bool wasHot = _policy.Overheat;
-        var blend = new FanBlend(AppConfig.Get("fan_hysteresis", 6), AppConfig.Get("fan_shift", 0), AppConfig.Get("fan_avg", -1));
+        int hystUp = AppConfig.GetMode("hysteresis_up");
+        int hystDown = AppConfig.GetMode("hysteresis_down");
+        var blend = new FanBlend(
+            AppConfig.Get("fan_hysteresis", 6),
+            AppConfig.Get("fan_shift", 50),
+            AppConfig.Get("fan_avg", -1),
+            hystUp > 0 ? hystUp : 3,
+            hystDown > 0 ? hystDown : 3);
         var step = _policy.Next(wmi.DeviceGet(TempCpuDevId), wmi.DeviceGet(TempGpuDevId), _fans, blend, Curve);
         if (_policy.Overheat != wasHot)
             Logger.WriteLine($"ManualFan: overheat {(_policy.Overheat ? "on, full speed" : "off")}");
