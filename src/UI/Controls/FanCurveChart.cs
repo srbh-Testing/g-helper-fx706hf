@@ -91,12 +91,43 @@ public class FanCurveChart : Control
     private static readonly Pen AxisPen = new(AxisBrush, 1);
     private static readonly Pen PointPen = new(BackgroundBrush, 1);
     private static readonly Pen ActivePen = new(Brushes.White, 2);
+    private static readonly Pen MinSpinPen = new(new SolidColorBrush(Color.Parse("#5A5A5A")), 1, DashStyle.Dash);
 
     public event EventHandler<byte[]>? CurveChanged;
 
     public FanCurveChart()
     {
         ClipToBounds = true;
+    }
+
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        GHelper.Linux.Fan.FanSensorControl.CalibrationUpdated += OnCalibrationUpdated;
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        GHelper.Linux.Fan.FanSensorControl.CalibrationUpdated -= OnCalibrationUpdated;
+        base.OnDetachedFromVisualTree(e);
+    }
+
+    private void OnCalibrationUpdated()
+    {
+        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        {
+            if (CurveData is { Length: 16 or 20 } data)
+            {
+                var snapped = GHelper.Linux.Fan.FanSensorControl.SnapCurveDeadZone(GetFanIndex(), data);
+                if (!snapped.AsSpan().SequenceEqual(data))
+                {
+                    CurveData = snapped;
+                    CurveChanged?.Invoke(this, snapped);
+                    return;
+                }
+            }
+            InvalidateVisual();
+        });
     }
 
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
@@ -170,6 +201,14 @@ public class FanCurveChart : Control
             context.DrawLine(GridPen, new Point(area.Left, y), new Point(area.Right, y));
         }
 
+        // Subtle dashed line showing calibrated minimum-spin floor
+        int minSpinPct = GHelper.Linux.Fan.FanSensorControl.GetFanMinSpinPct(GetFanIndex());
+        if (minSpinPct > 0)
+        {
+            double minY = MapDutyToY(minSpinPct, area);
+            context.DrawLine(MinSpinPen, new Point(area.Left, minY), new Point(area.Right, minY));
+        }
+
         // Axis border
         context.DrawLine(AxisPen, new Point(area.Left, area.Top), new Point(area.Left, area.Bottom));
         context.DrawLine(AxisPen, new Point(area.Left, area.Bottom), new Point(area.Right, area.Bottom));
@@ -189,12 +228,12 @@ public class FanCurveChart : Control
             context.DrawText(text, new Point(x - text.Width / 2, area.Bottom + 4));
         }
 
-        // Y axis: Fan speed labels (RPM when FanRpm is enabled, else %)
+        // Y axis: Fan speed labels (linear RPM ruler when FanRpm is enabled, else %)
         bool useRpm = GHelper.Linux.Fan.FanSensorControl.FanRpm;
         for (int f = FanMin; f <= FanMax; f += 20)
         {
             double y = MapFanToY(f, area);
-            string yLabel = useRpm ? $"{PercentToRpm(f)}" : $"{f}%";
+            string yLabel = useRpm ? $"{AxisPercentToRpm(f)}" : $"{f}%";
             var text = new FormattedText(yLabel,
                 System.Globalization.CultureInfo.InvariantCulture,
                 FlowDirection.LeftToRight, typeface, 10, LabelBrush);
@@ -211,11 +250,16 @@ public class FanCurveChart : Control
         return 0;
     }
 
+    private int AxisPercentToRpm(int axisPct)
+    {
+        if (axisPct <= 0) return 0;
+        int max = GHelper.Linux.Fan.FanSensorControl.GetFanMax(GetFanIndex());
+        return (int)Math.Round(axisPct * max / 100.0 / 100.0) * 100;
+    }
+
     private int PercentToRpm(int pct)
     {
-        if (pct <= 0) return 0;
-        int max = GHelper.Linux.Fan.FanSensorControl.GetFanMax(GetFanIndex());
-        return (int)Math.Round(pct * max / 100.0 / 100.0) * 100;
+        return GHelper.Linux.Fan.FanSensorControl.PercentToRpm(GetFanIndex(), pct);
     }
 
     private void DrawCurve(DrawingContext context, Rect area, byte[] data)
@@ -226,9 +270,9 @@ public class FanCurveChart : Control
         for (int i = 0; i < n - 1; i++)
         {
             double x1 = MapTempToX(data[i], area);
-            double y1 = MapFanToY(data[n + i], area);
+            double y1 = MapDutyToY(data[n + i], area);
             double x2 = MapTempToX(data[i + 1], area);
-            double y2 = MapFanToY(data[n + i + 1], area);
+            double y2 = MapDutyToY(data[n + i + 1], area);
             context.DrawLine(pen, new Point(x1, y1), new Point(x2, y2));
         }
     }
@@ -383,8 +427,9 @@ public class FanCurveChart : Control
             pos = MapPoint(curve, _activeIndex, area) + delta;
         }
 
-        _preview = MovePoint(curve, _activeIndex, XToTemp(pos.X, area), YToFan(pos.Y, area),
-            (e.KeyModifiers & KeyModifiers.Shift) != 0);
+        bool shift = (e.KeyModifiers & KeyModifiers.Shift) != 0;
+        var moved = MovePoint(curve, _activeIndex, XToTemp(pos.X, area), YToDuty(pos.Y, area), shift);
+        _preview = GHelper.Linux.Fan.FanSensorControl.SnapCurveDeadZone(GetFanIndex(), moved);
         InvalidateVisual();
     }
 
@@ -430,10 +475,37 @@ public class FanCurveChart : Control
         return new Rect(ChartMargin, 10, Bounds.Width - ChartMargin - 10, Bounds.Height - ChartMargin - 10);
     }
 
-    private static Point MapPoint(byte[] data, int index, Rect area)
+    private Point MapPoint(byte[] data, int index, Rect area)
     {
         int n = data.Length / 2;
-        return new(MapTempToX(data[index], area), MapFanToY(data[n + index], area));
+        return new(MapTempToX(data[index], area), MapDutyToY(data[n + index], area));
+    }
+
+    private double MapDutyToY(int dutyPct, Rect area)
+    {
+        int fan = GetFanIndex();
+        if (GHelper.Linux.Fan.FanSensorControl.FanRpm && GHelper.Linux.Fan.FanSensorControl.HasFanLut(fan))
+        {
+            int max = Math.Max(1, GHelper.Linux.Fan.FanSensorControl.GetFanMax(fan));
+            int rpm = GHelper.Linux.Fan.FanSensorControl.PercentToRpm(fan, dutyPct);
+            double ratio = Math.Clamp((double)rpm / max, 0.0, 1.0);
+            return area.Bottom - ratio * area.Height;
+        }
+        return MapFanToY(dutyPct, area);
+    }
+
+    private int YToDuty(double y, Rect area)
+    {
+        int fan = GetFanIndex();
+        double ratio = Math.Clamp((area.Bottom - y) / area.Height, 0.0, 1.0);
+        if (GHelper.Linux.Fan.FanSensorControl.FanRpm && GHelper.Linux.Fan.FanSensorControl.HasFanLut(fan))
+        {
+            int max = GHelper.Linux.Fan.FanSensorControl.GetFanMax(fan);
+            int targetRpm = (int)Math.Round(ratio * max);
+            return GHelper.Linux.Fan.FanSensorControl.RpmToPercent(fan, targetRpm);
+        }
+        int pct = (int)Math.Round(FanMin + ratio * (FanMax - FanMin));
+        return GHelper.Linux.Fan.FanSensorControl.SnapDutyToReal(fan, pct);
     }
 
     private static double MapTempToX(int temp, Rect area)
@@ -472,7 +544,7 @@ public class FanCurveChart : Control
         for (int i = 0; i < n; i++)
         {
             double px = MapTempToX(CurveData[i], area);
-            double py = MapFanToY(CurveData[n + i], area);
+            double py = MapDutyToY(CurveData[n + i], area);
 
             double dist = Math.Sqrt(Math.Pow(mouse.X - px, 2) + Math.Pow(mouse.Y - py, 2));
             if (dist < minDist)

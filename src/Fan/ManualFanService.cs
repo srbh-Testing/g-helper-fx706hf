@@ -218,7 +218,7 @@ public static class ManualFanService
             return;
 
         bool wasHot = _policy.Overheat;
-        var blend = new FanBlend(AppConfig.Get("fan_hysteresis", 6), AppConfig.Get("fan_shift", 50), AppConfig.Get("fan_avg", -1));
+        var blend = new FanBlend(AppConfig.Get("fan_hysteresis", 6), AppConfig.Get("fan_shift", 0), AppConfig.Get("fan_avg", -1));
         var step = _policy.Next(wmi.DeviceGet(TempCpuDevId), wmi.DeviceGet(TempGpuDevId), _fans, blend, Curve);
         if (_policy.Overheat != wasHot)
             Logger.WriteLine($"ManualFan: overheat {(_policy.Overheat ? "on, full speed" : "off")}");
@@ -247,7 +247,7 @@ public static class ManualFanService
             if (FanSensorControl.FanRpm)
             {
                 int rpm = wmi.GetFanRpm(fan);
-                int dispRpm = rpm > 0 ? rpm : (d > 0 ? (int)Math.Round(d * FanSensorControl.GetFanMax(fan) / 100.0 / 100.0) * 100 : 0);
+                int dispRpm = rpm > 0 ? rpm : FanSensorControl.PercentToRpm(fan, d);
                 return $"{name} {dispRpm} RPM ({d}%)";
             }
             return $"{name} {d}%";
@@ -359,9 +359,50 @@ public static class ManualFanService
                 AppConfig.Set($"fan_min_spin_{f}", minSpin[f]);
             }
 
-            // Phase 3: Measure real max RPM at 100% (7s)
+            // Phase 3: Multi-point PWM -> Real RPM LUT sweep (stabilize 3s per checkpoint)
+            var lutPoints = new List<(int Pct, int Rpm)>[tracked];
+            for (int f = 0; f < tracked; f++)
+                lutPoints[f] = [(0, 0)];
+
+            var checkpoints = new SortedSet<int>();
+            for (int f = 0; f < tracked; f++)
+                checkpoints.Add(minSpin[f]);
+            int lowestMin = minSpin.Min();
+            foreach (int cp in new[] { 20, 35, 50, 65, 80 })
+            {
+                if (cp > lowestMin)
+                    checkpoints.Add(cp);
+            }
+
+            foreach (int cp in checkpoints)
+            {
+                Status($"Calibrating curve ({cp}%)...");
+                for (int s = 0; s < 3; s++)
+                {
+                    SendAll(cp);
+                    Thread.Sleep(1000);
+                }
+
+                int r0 = wmi.GetFanRpm(0);
+                int r1 = tracked > 1 ? wmi.GetFanRpm(1) : 0;
+                for (int f = 0; f < tracked; f++)
+                {
+                    if (cp < minSpin[f])
+                        continue;
+                    int rpm = f == 0 ? r0 : r1;
+                    if (rpm >= 300 && rpm < FanSensorControl.InadequateMax)
+                    {
+                        lutPoints[f].Add((cp, rpm));
+                        Logger.WriteLine($"ManualFan calibrate: fan[{f}] {cp}% = {rpm} RPM");
+                    }
+                }
+                string gpuStr = tracked > 1 ? $" / GPU {r1}" : "";
+                Status($"Calibrating ({cp}%): CPU {r0}{gpuStr} RPM");
+            }
+
+            // Phase 4: Measure real max RPM at 100% (6s)
             int[] maxRpm = new int[tracked];
-            for (int s = 1; s <= 7; s++)
+            for (int s = 1; s <= 6; s++)
             {
                 SendAll(100);
                 Thread.Sleep(1000);
@@ -372,7 +413,7 @@ public static class ManualFanService
                         maxRpm[f] = rpm;
                 }
                 string gpuStr = tracked > 1 ? $" / GPU {maxRpm[1]}" : "";
-                Status($"Calibrating max ({s}/7s): CPU {maxRpm[0]}{gpuStr} RPM");
+                Status($"Calibrating max ({s}/6s): CPU {maxRpm[0]}{gpuStr} RPM");
             }
 
             for (int f = 0; f < tracked; f++)
@@ -380,9 +421,13 @@ public static class ManualFanService
                 if (maxRpm[f] >= 3000 && maxRpm[f] < 10000)
                 {
                     FanSensorControl.SetFanMax(f, maxRpm[f]);
-                    Logger.WriteLine($"ManualFan calibrate: fan[{f}] max = {maxRpm[f]} RPM");
+                    lutPoints[f].Add((100, maxRpm[f]));
+                    FanSensorControl.SetFanLut(f, lutPoints[f]);
+                    Logger.WriteLine($"ManualFan calibrate: fan[{f}] max = {maxRpm[f]} RPM ({lutPoints[f].Count} LUT pts)");
                 }
             }
+
+            FanSensorControl.NotifyCalibrationUpdated();
 
             string minSummary = tracked > 1 ? $"{minSpin[0]}%/{minSpin[1]}%" : $"{minSpin[0]}%";
             string maxSummary = tracked > 1 ? $"{maxRpm[0]}/{maxRpm[1]}" : $"{maxRpm[0]}";

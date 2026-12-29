@@ -19,6 +19,8 @@ public class FanSensorControl
 
     private const string KeyFanMax = "fan_max";
     private const string KeyFanRpm = "fan_rpm";
+    private const string KeyFanLutPrefix = "fan_rpm_lut_";
+    private const string KeyFanMinSpinPrefix = "fan_min_spin_";
 
     // Calibration state
     private static int[] _measuredMax = new int[FanCount];
@@ -27,8 +29,15 @@ public class FanSensorControl
     private static Action? _onCalibrationComplete;
 
     // Cached values
+    private static readonly object _lutLock = new();
     private static int[]? _fanMax;
     private static int[]? _fanMin;
+    private static (int Pct, int Rpm)[][]? _fanLuts;
+
+    /// <summary>Fired whenever fan calibration (max RPM / LUT / min-spin) updates.</summary>
+    public static event Action? CalibrationUpdated;
+
+    public static void NotifyCalibrationUpdated() => CalibrationUpdated?.Invoke();
 
     /// <summary>Whether to display fan speed as RPM instead of percentage.</summary>
     public static bool FanRpm
@@ -177,6 +186,233 @@ public class FanSensorControl
             _fanMax![fan] = value;
             AppConfig.Set(KeyFanMax, string.Join(",", _fanMax));
         }
+    }
+
+    private static (int Pct, int Rpm)[]? GetFanLut(int fan)
+    {
+        if (fan < 0 || fan >= FanCount)
+            return null;
+
+        lock (_lutLock)
+        {
+            if (_fanLuts == null)
+            {
+                _fanLuts = new (int Pct, int Rpm)[FanCount][];
+                for (int i = 0; i < FanCount; i++)
+                    _fanLuts[i] = ParseLut(AppConfig.GetString($"{KeyFanLutPrefix}{i}"));
+            }
+            var lut = _fanLuts[fan];
+            return lut != null && lut.Length >= 2 ? lut : null;
+        }
+    }
+
+    private static (int Pct, int Rpm)[] ParseLut(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+            return [];
+
+        var map = new SortedDictionary<int, int>();
+        foreach (var entry in raw.Split(',', StringSplitOptions.RemoveEmptyEntries))
+        {
+            int sep = entry.IndexOf(':');
+            if (sep <= 0)
+                continue;
+            if (int.TryParse(entry.AsSpan(0, sep), out int pct)
+                && int.TryParse(entry.AsSpan(sep + 1), out int rpm)
+                && pct >= 0 && pct <= 100 && rpm >= 0 && rpm < InadequateMax)
+            {
+                map[pct] = rpm;
+            }
+        }
+
+        if (map.Count < 2)
+            return [];
+
+        var list = new List<(int Pct, int Rpm)>(map.Count);
+        int lastRpm = 0;
+        foreach (var kv in map)
+        {
+            int rpm = kv.Key == 0 ? 0 : Math.Max(kv.Value, lastRpm);
+            list.Add((kv.Key, rpm));
+            lastRpm = rpm;
+        }
+        return list[^1].Rpm >= 1000 ? list.ToArray() : [];
+    }
+
+    /// <summary>Save a calibrated PWM% -> Real RPM lookup table for a fan.</summary>
+    public static void SetFanLut(int fan, IReadOnlyList<(int Pct, int Rpm)> points)
+    {
+        if (fan < 0 || fan >= FanCount || points.Count < 2)
+            return;
+
+        var map = new SortedDictionary<int, int> { [0] = 0 };
+        foreach (var (pct, rpm) in points)
+        {
+            if (pct > 0 && pct <= 100 && rpm >= 0 && rpm < InadequateMax)
+                map[pct] = rpm;
+        }
+
+        var clean = new List<(int Pct, int Rpm)>(map.Count);
+        int lastRpm = 0;
+        foreach (var kv in map)
+        {
+            int rpm = kv.Key == 0 ? 0 : Math.Max(kv.Value, lastRpm);
+            clean.Add((kv.Key, rpm));
+            lastRpm = rpm;
+        }
+        if (clean.Count < 2 || clean[^1].Rpm < 1000)
+            return;
+
+        string serialized = string.Join(",", clean.Select(p => $"{p.Pct}:{p.Rpm}"));
+        AppConfig.Set($"{KeyFanLutPrefix}{fan}", serialized);
+
+        lock (_lutLock)
+        {
+            _fanLuts ??= new (int Pct, int Rpm)[FanCount][];
+            _fanLuts[fan] = clean.ToArray();
+        }
+    }
+
+    public static bool HasFanLut(int fan) => GetFanLut(fan) != null;
+
+    /// <summary>Calibrated minimum spinning PWM% for a fan, or 0 if uncalibrated.</summary>
+    public static int GetFanMinSpinPct(int fan)
+    {
+        if (fan < 0 || fan >= FanCount)
+            return 0;
+
+        int saved = AppConfig.Get($"{KeyFanMinSpinPrefix}{fan}", 0);
+        if (saved > 0)
+            return Math.Clamp(saved, 5, 25);
+
+        var lut = GetFanLut(fan);
+        if (lut != null)
+        {
+            foreach (var p in lut)
+            {
+                if (p.Pct > 0 && p.Rpm > 0)
+                    return p.Pct;
+            }
+        }
+        return 0;
+    }
+
+    /// <summary>Snap a PWM% out of the impossible 0..minSpin motor dead-zone.</summary>
+    public static int SnapDutyToReal(int fan, int pct)
+    {
+        pct = Math.Clamp(pct, 0, 100);
+        int minSpin = GetFanMinSpinPct(fan);
+        if (minSpin <= 0 || pct == 0 || pct >= minSpin)
+            return pct;
+        return pct * 2 >= minSpin ? minSpin : 0;
+    }
+
+    /// <summary>Snap any dead-zone points in a 16/20-byte curve to real achievable speeds.</summary>
+    public static byte[] SnapCurveDeadZone(int fan, byte[] curve)
+    {
+        int n = curve.Length / 2;
+        if (n <= 0)
+            return curve;
+        var data = (byte[])curve.Clone();
+        for (int i = 0; i < n; i++)
+        {
+            int snapped = SnapDutyToReal(fan, data[n + i]);
+            if (i > 0 && snapped < data[n + i - 1])
+                snapped = data[n + i - 1];
+            data[n + i] = (byte)snapped;
+        }
+        return data;
+    }
+
+    /// <summary>Convert PWM% to real hardware RPM (calibrated LUT if present, else linear max).</summary>
+    public static int PercentToRpm(int fan, int pct)
+    {
+        if (pct <= 0)
+            return 0;
+        pct = Math.Clamp(pct, 0, 100);
+
+        var lut = GetFanLut(fan);
+        if (lut != null)
+        {
+            int firstIdx = -1;
+            for (int i = 0; i < lut.Length; i++)
+            {
+                if (lut[i].Pct > 0 && lut[i].Rpm > 0)
+                {
+                    firstIdx = i;
+                    break;
+                }
+            }
+            if (firstIdx >= 0)
+            {
+                if (pct < lut[firstIdx].Pct)
+                    return 0;
+                if (pct >= lut[^1].Pct)
+                    return (int)Math.Round(lut[^1].Rpm / 50.0) * 50;
+
+                for (int i = firstIdx; i < lut.Length - 1; i++)
+                {
+                    var (p0, r0) = lut[i];
+                    var (p1, r1) = lut[i + 1];
+                    if (pct <= p1)
+                    {
+                        double raw = p1 <= p0 ? r1 : r0 + (r1 - r0) * (pct - p0) / (double)(p1 - p0);
+                        return (int)Math.Round(raw / 50.0) * 50;
+                    }
+                }
+            }
+        }
+
+        int max = GetFanMax(fan);
+        return (int)Math.Round(pct * max / 100.0 / 100.0) * 100;
+    }
+
+    /// <summary>Convert a target real RPM on the graph to exact calibrated PWM%.</summary>
+    public static int RpmToPercent(int fan, int targetRpm)
+    {
+        if (targetRpm <= 0)
+            return 0;
+
+        var lut = GetFanLut(fan);
+        if (lut != null)
+        {
+            int firstIdx = -1;
+            for (int i = 0; i < lut.Length; i++)
+            {
+                if (lut[i].Pct > 0 && lut[i].Rpm > 0)
+                {
+                    firstIdx = i;
+                    break;
+                }
+            }
+            if (firstIdx >= 0)
+            {
+                var (minPct, minRpm) = lut[firstIdx];
+                var (maxPct, maxRpm) = lut[^1];
+                if (targetRpm * 2 < minRpm)
+                    return 0;
+                if (targetRpm <= minRpm)
+                    return minPct;
+                if (targetRpm >= maxRpm)
+                    return maxPct;
+
+                for (int i = firstIdx; i < lut.Length - 1; i++)
+                {
+                    var (p0, r0) = lut[i];
+                    var (p1, r1) = lut[i + 1];
+                    if (targetRpm <= r1)
+                    {
+                        double pct = r1 <= r0 ? p1 : p0 + (p1 - p0) * (targetRpm - r0) / (double)(r1 - r0);
+                        return Math.Clamp((int)Math.Round(pct), minPct, 100);
+                    }
+                }
+                return 100;
+            }
+        }
+
+        int max = GetFanMax(fan);
+        int lin = Math.Clamp((int)Math.Round(targetRpm * 100.0 / max), 0, 100);
+        return SnapDutyToReal(fan, lin);
     }
 
     /// <summary>
