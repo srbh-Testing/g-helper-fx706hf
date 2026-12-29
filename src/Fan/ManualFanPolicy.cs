@@ -9,12 +9,13 @@ public readonly record struct FanBlend(int Window, int Shift, int Avg);
 public readonly record struct FanStep(int[]? Duty, bool GiveBack);
 
 /// <summary>
-/// Mathematically stabilized EC fan controller (Windows BIOS/G-Helper behavior):
+/// FX706HF-calibrated smooth EC fan controller (linear PWM down to real motor floor):
 ///  1. 3-sample median spike filter (rejects 1s Intel turbo bursts with zero steady lag)
 ///  2. Asymmetric EMA smoothing (fast thermal attack, calm decay)
 ///  3. Asymmetric temp deadband (+0.8 C / -1.5 C) + 3.75s cooldown hold timer
-///  4. 4 C zero-RPM Schmitt trigger + slew-rate limiter (+6% up / -2% down) + 2% duty deadband
-///  5. Immediate 100% thermal safety override at 92 C (clears below 85 C)
+///  4. Hardware-matched zero-RPM floor (CPU 12% / GPU 8%) + 2.0 C Schmitt trigger
+///  5. Smooth ramp from 0 -> minSpin -> target (+2%/tick normal, +4%/tick large jump, -1%/tick down)
+///  6. Immediate 100% thermal safety override at 92 C (clears below 85 C)
 /// </summary>
 public sealed class ManualFanPolicy
 {
@@ -25,10 +26,16 @@ public sealed class ManualFanPolicy
     private const double TempRiseDeadbandC = 0.8;
     private const double TempFallDeadbandC = 1.5;
     private const int CooldownHoldTicks = 5;        // 5 * 750ms = 3.75s hold before stepping down
-    private const double ZeroRpmHysteresisC = 4.0;
-    private const int DutyDeadbandPct = 2;
-    private const int MaxRampUpPerTick = 6;         // ~8%/sec smooth spin-up
-    private const int MaxRampDownPerTick = 2;       // ~2.7%/sec calm spin-down
+    private const double ZeroRpmHysteresisC = 2.0;  // 2 C below turn-on so idle actually turns off
+    private const int DutyDeadbandPct = 1;
+    private const int MaxRampUpPerTick = 2;         // ~150 RPM per 0.75s tick
+    private const int FastRampUpPerTick = 4;        // ~300 RPM/tick when gap > 15%
+    private const int FastRampThresholdPct = 15;
+    private const int MaxRampDownPerTick = 1;       // ~75 RPM per 0.75s tick (calm spin-down)
+
+    // Calibrated on FX706HF pwm sweep: CPU spins cleanly at ~31/255 (12%), GPU at ~20/255 (8%)
+    private const int MinSpinCpuPct = 12;
+    private const int MinSpinGpuPct = 8;
 
     private readonly Queue<int> _rawCpu = new(3);
     private readonly Queue<int> _rawGpu = new(3);
@@ -109,32 +116,81 @@ public sealed class ManualFanPolicy
 
             byte[] fanCurve = curve(fan);
             double src = fan == 1 ? gpuSrc : cpuSrc;
-            int target = ManualFanMath.ClampDuty(ManualFanMath.Interpolate(fanCurve, src));
+            int minSpin = fan == 1 ? MinSpinGpuPct : MinSpinCpuPct;
+            int target = (int)Math.Clamp(Math.Round(InterpolateLinear(fanCurve, src)), 0, 100);
             int prev = _lastDuty[fan];
 
-            // Zero-RPM Schmitt trigger: stay at 20% until 4 C below turn-on threshold
-            if (target == 0 && prev > 0)
-            {
-                if (ManualFanMath.Interpolate(fanCurve, src + ZeroRpmHysteresisC) > 0)
-                    target = 20;
-            }
-
-            // Duty deadband + asymmetric slew-rate limiter
             int next;
-            if (prev < 0 || target == 0 || prev == 0)
-                next = target;
-            else if (Math.Abs(target - prev) < DutyDeadbandPct)
-                next = prev;
-            else if (target > prev)
-                next = Math.Min(target, prev + MaxRampUpPerTick);
+            if (prev < 0)
+            {
+                // Initial tick: stay off below motor spin threshold; otherwise match curve immediately
+                next = target >= minSpin ? target : 0;
+            }
+            else if (prev == 0)
+            {
+                // Starting from OFF: never jump straight to high RPM — begin gently at minSpin
+                next = target >= minSpin ? minSpin : 0;
+            }
             else
-                next = Math.Max(target, prev - MaxRampDownPerTick);
+            {
+                // Already spinning: apply 2 C zero-RPM hysteresis before shutting down
+                if (target < minSpin)
+                {
+                    double hystTarget = InterpolateLinear(fanCurve, src + ZeroRpmHysteresisC);
+                    target = hystTarget >= minSpin ? minSpin : 0;
+                }
+
+                if (target == 0)
+                {
+                    // Smooth ramp down to minSpin, then turn off cleanly
+                    next = prev <= minSpin ? 0 : Math.Max(minSpin, prev - MaxRampDownPerTick);
+                }
+                else if (Math.Abs(target - prev) < DutyDeadbandPct)
+                {
+                    next = prev;
+                }
+                else if (target > prev)
+                {
+                    int stepUp = (target - prev) > FastRampThresholdPct ? FastRampUpPerTick : MaxRampUpPerTick;
+                    next = Math.Min(target, prev + stepUp);
+                }
+                else
+                {
+                    next = Math.Max(target, prev - MaxRampDownPerTick);
+                }
+            }
 
             duty[fan] = next;
             _lastDuty[fan] = next;
         }
 
         return new(duty, false);
+    }
+
+    private static double InterpolateLinear(byte[] curve, double temp)
+    {
+        int n = curve.Length / 2;
+        if (n <= 0)
+            return 0;
+        if (temp <= curve[0])
+            return curve[n];
+        if (temp >= curve[n - 1])
+            return curve[2 * n - 1];
+
+        for (int i = 0; i < n - 1; i++)
+        {
+            int t0 = curve[i];
+            int t1 = curve[i + 1];
+            if (temp <= t1)
+            {
+                int s0 = curve[n + i];
+                int s1 = curve[n + i + 1];
+                if (t1 <= t0)
+                    return s1;
+                return s0 + (s1 - s0) * (temp - t0) / (t1 - t0);
+            }
+        }
+        return curve[2 * n - 1];
     }
 
     private static double PushAndMedian3(Queue<int> q, int raw)

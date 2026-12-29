@@ -155,7 +155,7 @@ public static class ManualFanService
         if (step.Duty == null)
             return;
 
-        if (!channel.Set(step.Duty.Select(ManualFanMath.ToDuty255).ToArray()))
+        if (!channel.Set(step.Duty.Select(d => (d <= 0 ? 0 : Math.Clamp((int)Math.Round(d * 255.0 / 100.0), 0, 255))).ToArray()))
         {
             if (!channel.Alive || ++_errors >= MaxHelperErrors)
             {
