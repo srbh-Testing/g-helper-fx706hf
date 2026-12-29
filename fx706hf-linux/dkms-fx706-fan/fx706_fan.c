@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0
+#include <linux/acpi.h>
 #include <linux/delay.h>
 #include <linux/hwmon.h>
 #include <linux/init.h>
@@ -14,12 +15,16 @@
 #include <linux/suspend.h>
 #include <linux/workqueue.h>
 
-#define EC_DATA_PORT   0x25C
-#define EC_CMD_PORT    0x25D
-#define EC_STATUS_OBF  0x01
-#define EC_STATUS_IBF  0x02
-#define EC_POLL_MAX    1000
-#define WATCHDOG_MS    15000
+#define EC_DATA_PORT     0x25C
+#define EC_CMD_PORT      0x25D
+#define EC_STATUS_OBF    0x01
+#define EC_STATUS_IBF    0x02
+#define EC_POLL_MAX      250     /* ~30ms cap per wait */
+#define WATCHDOG_MS      15000
+#define RPM_CACHE_MS     500
+#define EC_ERR_LIMIT     3
+#define EC_BACKOFF_MS    5000
+#define GLK_TIMEOUT_MS   100
 
 static bool allow_write;
 module_param(allow_write, bool, 0444);
@@ -33,12 +38,57 @@ struct fx706_data {
 	struct notifier_block pm_nb;
 	struct notifier_block reboot_nb;
 	unsigned long last_kick;
-	bool manual_mode;
+	unsigned long backoff_until;
+	unsigned long rpm_at[2];
+	long rpm_cache[2];
+	int selected_fan;
 	u8 fan_count;
 	u8 last_pwm[2];
+	u8 err_streak;
+	bool pwm_valid[2];
+	bool rpm_valid[2];
+	bool manual_mode;
+	bool suspended;
+	bool shutting_down;
 };
 
 static struct fx706_data *g_data;
+
+static void fx706_invalidate_caches_locked(struct fx706_data *d)
+{
+	d->selected_fan = -1;
+	d->pwm_valid[0] = false;
+	d->pwm_valid[1] = false;
+	d->rpm_valid[0] = false;
+	d->rpm_valid[1] = false;
+}
+
+static int fx706_glk_lock(bool *held, u32 *handle)
+{
+	*held = false;
+	*handle = 0;
+#ifdef CONFIG_ACPI
+	{
+		acpi_status st = acpi_acquire_global_lock(GLK_TIMEOUT_MS, handle);
+
+		if (ACPI_SUCCESS(st)) {
+			*held = true;
+			return 0;
+		}
+		if (st == AE_TIME)
+			return -EBUSY;
+	}
+#endif
+	return 0;
+}
+
+static void fx706_glk_unlock(bool held, u32 handle)
+{
+#ifdef CONFIG_ACPI
+	if (held)
+		acpi_release_global_lock(handle);
+#endif
+}
 
 static int ec_drain_obf(void)
 {
@@ -83,12 +133,15 @@ static int ec_wait_obf_set(void)
 	return -ETIMEDOUT;
 }
 
-static int ec_send_cmd_locked(u8 cmd, const u8 *payload, u8 len,
-			      bool do_read, u8 *out_val)
+static int ec_send_cmd_raw(u8 cmd, const u8 *payload, u8 len,
+			   bool do_read, u8 *out_val)
 {
 	int attempt, i, ret = -ETIMEDOUT;
 
 	for (attempt = 0; attempt < 2; attempt++) {
+		if (attempt > 0)
+			usleep_range(1000, 2000);
+
 		ret = ec_drain_obf();
 		if (ret)
 			goto retry;
@@ -114,8 +167,10 @@ static int ec_send_cmd_locked(u8 cmd, const u8 *payload, u8 len,
 		if (ret)
 			goto retry;
 
-		if (!do_read)
+		if (!do_read) {
+			usleep_range(300, 500);
 			return 0;
+		}
 
 		ret = ec_wait_obf_set();
 		if (ret)
@@ -123,6 +178,7 @@ static int ec_send_cmd_locked(u8 cmd, const u8 *payload, u8 len,
 
 		if (out_val)
 			*out_val = inb(EC_DATA_PORT);
+		usleep_range(300, 500);
 		return 0;
 
 retry:
@@ -132,13 +188,13 @@ retry:
 	return ret;
 }
 
-static int ec_ready_probe_locked(u8 *ready_out)
+static int ec_ready_probe_raw(u8 *ready_out)
 {
 	static const u8 p = 0x50;
 	u8 val = 0;
 	int ret;
 
-	ret = ec_send_cmd_locked(0xBB, &p, 1, true, &val);
+	ret = ec_send_cmd_raw(0xBB, &p, 1, true, &val);
 	if (ret)
 		return ret;
 	if (ready_out)
@@ -146,53 +202,107 @@ static int ec_ready_probe_locked(u8 *ready_out)
 	return val ? 0 : -ENODEV;
 }
 
-static int ec_set_test_mode_locked(struct fx706_data *d, bool enable)
+static int ec_set_test_mode_raw(struct fx706_data *d, bool enable)
 {
 	u8 p[3] = { 0x82, 0x31, enable ? 1 : 0 };
 	int ret;
 
-	ret = ec_ready_probe_locked(NULL);
+	ret = ec_ready_probe_raw(NULL);
 	if (ret)
 		return ret;
-	ret = ec_send_cmd_locked(0xDD, p, 3, false, NULL);
-	if (!ret)
+	ret = ec_send_cmd_raw(0xDD, p, 3, false, NULL);
+	if (!ret) {
 		d->manual_mode = enable;
+		fx706_invalidate_caches_locked(d);
+	}
 	return ret;
 }
 
-static int ec_select_fan_locked(int ch)
+static int ec_select_fan_raw(struct fx706_data *d, int ch)
 {
 	u8 p[3] = { 0x82, 0x32, (u8)ch };
 	int ret;
 
-	ret = ec_ready_probe_locked(NULL);
+	if (d->selected_fan == ch)
+		return 0;
+
+	ret = ec_ready_probe_raw(NULL);
 	if (ret)
 		return ret;
-	return ec_send_cmd_locked(0xDD, p, 3, false, NULL);
+	ret = ec_send_cmd_raw(0xDD, p, 3, false, NULL);
+	if (!ret)
+		d->selected_fan = ch;
+	return ret;
 }
 
-static int ec_read_rpm_locked(int ch, long *rpm)
+static void fx706_record_result_locked(struct fx706_data *d, int ret)
+{
+	if (!ret) {
+		d->err_streak = 0;
+		return;
+	}
+	if (ret == -EBUSY) {
+		d->selected_fan = -1;
+		return;
+	}
+	fx706_invalidate_caches_locked(d);
+	if (++d->err_streak >= EC_ERR_LIMIT) {
+		d->backoff_until = jiffies + msecs_to_jiffies(EC_BACKOFF_MS);
+		pr_warn_ratelimited("fx706_fan: %u EC errors, backing off %ums\n",
+				    d->err_streak, EC_BACKOFF_MS);
+	}
+}
+
+static bool fx706_in_backoff_locked(struct fx706_data *d)
+{
+	if (d->err_streak < EC_ERR_LIMIT)
+		return false;
+	if (time_before(jiffies, d->backoff_until))
+		return true;
+	d->err_streak = 0;
+	return false;
+}
+
+static int ec_read_rpm_locked(struct fx706_data *d, int ch, long *rpm)
 {
 	static const u8 p_hi[3] = { 0x02, 0x34, 0x00 };
 	static const u8 p_lo[3] = { 0x02, 0x33, 0x00 };
+	bool glk_held = false;
+	u32 glk_handle = 0;
 	u8 hi = 0, lo = 0;
 	int ret;
 
-	ret = ec_select_fan_locked(ch);
-	if (ret)
-		return ret;
-	ret = ec_ready_probe_locked(NULL);
-	if (ret)
-		return ret;
-	ret = ec_send_cmd_locked(0xDD, p_hi, 3, true, &hi);
-	if (ret)
-		return ret;
-	ret = ec_send_cmd_locked(0xDD, p_lo, 3, true, &lo);
+	if (d->rpm_valid[ch] &&
+	    time_before(jiffies, d->rpm_at[ch] + msecs_to_jiffies(RPM_CACHE_MS))) {
+		*rpm = d->rpm_cache[ch];
+		return 0;
+	}
+
+	if (fx706_in_backoff_locked(d))
+		return -EIO;
+
+	ret = fx706_glk_lock(&glk_held, &glk_handle);
 	if (ret)
 		return ret;
 
-	*rpm = ((long)hi << 8) | lo;
-	return 0;
+	ret = ec_select_fan_raw(d, ch);
+	if (!ret)
+		ret = ec_ready_probe_raw(NULL);
+	if (!ret)
+		ret = ec_send_cmd_raw(0xDD, p_hi, 3, true, &hi);
+	if (!ret)
+		ret = ec_send_cmd_raw(0xDD, p_lo, 3, true, &lo);
+
+	fx706_glk_unlock(glk_held, glk_handle);
+	fx706_record_result_locked(d, ret);
+
+	if (!ret) {
+		*rpm = ((long)hi << 8) | lo;
+		d->rpm_cache[ch] = *rpm;
+		d->rpm_at[ch] = jiffies;
+		d->rpm_valid[ch] = true;
+	}
+	return ret;
 }
 
 static void fx706_watchdog_fn(struct work_struct *work)
@@ -200,38 +310,66 @@ static void fx706_watchdog_fn(struct work_struct *work)
 	struct fx706_data *d = container_of(to_delayed_work(work),
 					    struct fx706_data, watchdog);
 	unsigned long timeout = msecs_to_jiffies(WATCHDOG_MS);
-	unsigned long elapsed;
+	bool glk_held = false;
+	u32 glk_handle = 0;
 
 	mutex_lock(&d->lock);
-	if (d->manual_mode) {
-		elapsed = jiffies - d->last_kick;
-		if (elapsed >= timeout) {
-			pr_warn("fx706_fan: watchdog timeout (15s), restoring BIOS auto\n");
-			ec_set_test_mode_locked(d, false);
-		} else {
-			schedule_delayed_work(&d->watchdog, timeout - elapsed);
+	if (d->suspended || d->shutting_down || !d->manual_mode) {
+		mutex_unlock(&d->lock);
+		return;
+	}
+
+	if (time_after_eq(jiffies, d->last_kick + timeout)) {
+		pr_warn("fx706_fan: watchdog timeout (15s), restoring BIOS auto\n");
+		if (!fx706_glk_lock(&glk_held, &glk_handle)) {
+			ec_set_test_mode_raw(d, false);
+			fx706_glk_unlock(glk_held, glk_handle);
 		}
+	} else {
+		mod_delayed_work(system_wq, &d->watchdog,
+				 (d->last_kick + timeout) - jiffies);
 	}
 	mutex_unlock(&d->lock);
 }
 
-static void fx706_restore_auto(struct fx706_data *d, const char *reason)
+static void fx706_restore_auto(struct fx706_data *d, const char *reason,
+			       bool mark_suspended, bool mark_shutdown)
 {
-	cancel_delayed_work_sync(&d->watchdog);
+	bool glk_held = false;
+	u32 glk_handle = 0;
+
 	mutex_lock(&d->lock);
+	if (mark_suspended)
+		d->suspended = true;
+	if (mark_shutdown)
+		d->shutting_down = true;
 	if (d->manual_mode) {
 		pr_info("fx706_fan: %s, restoring BIOS auto\n", reason);
-		ec_set_test_mode_locked(d, false);
+		if (!fx706_glk_lock(&glk_held, &glk_handle)) {
+			ec_set_test_mode_raw(d, false);
+			fx706_glk_unlock(glk_held, glk_handle);
+		}
+	} else {
+		fx706_invalidate_caches_locked(d);
 	}
 	mutex_unlock(&d->lock);
+
+	cancel_delayed_work_sync(&d->watchdog);
 }
 
 static int fx706_pm_notify(struct notifier_block *nb, unsigned long action, void *p)
 {
 	struct fx706_data *d = container_of(nb, struct fx706_data, pm_nb);
 
-	if (action == PM_SUSPEND_PREPARE || action == PM_HIBERNATION_PREPARE)
-		fx706_restore_auto(d, "suspend");
+	if (action == PM_SUSPEND_PREPARE || action == PM_HIBERNATION_PREPARE) {
+		fx706_restore_auto(d, "suspend", true, false);
+	} else if (action == PM_POST_SUSPEND || action == PM_POST_HIBERNATION) {
+		mutex_lock(&d->lock);
+		d->suspended = false;
+		d->err_streak = 0;
+		fx706_invalidate_caches_locked(d);
+		mutex_unlock(&d->lock);
+	}
 	return NOTIFY_DONE;
 }
 
@@ -239,7 +377,7 @@ static int fx706_reboot_notify(struct notifier_block *nb, unsigned long action, 
 {
 	struct fx706_data *d = container_of(nb, struct fx706_data, reboot_nb);
 
-	fx706_restore_auto(d, "shutdown/reboot");
+	fx706_restore_auto(d, "shutdown/reboot", false, true);
 	return NOTIFY_DONE;
 }
 
@@ -266,8 +404,13 @@ static int fx706_read(struct device *dev, enum hwmon_sensor_types type,
 	int ret = 0;
 
 	mutex_lock(&d->lock);
+	if (d->suspended || d->shutting_down) {
+		mutex_unlock(&d->lock);
+		return -EBUSY;
+	}
+
 	if (type == hwmon_fan && attr == hwmon_fan_input) {
-		ret = ec_read_rpm_locked(channel, val);
+		ret = ec_read_rpm_locked(d, channel, val);
 	} else if (type == hwmon_pwm && attr == hwmon_pwm_enable) {
 		*val = d->manual_mode ? 1 : 2;
 	} else if (type == hwmon_pwm && attr == hwmon_pwm_input) {
@@ -293,6 +436,8 @@ static int fx706_write(struct device *dev, enum hwmon_sensor_types type,
 		       u32 attr, int channel, long val)
 {
 	struct fx706_data *d = dev_get_drvdata(dev);
+	bool glk_held = false;
+	u32 glk_handle = 0;
 	int ret = 0;
 
 	if (!allow_write)
@@ -302,15 +447,37 @@ static int fx706_write(struct device *dev, enum hwmon_sensor_types type,
 		if (val != 1 && val != 2)
 			return -EINVAL;
 		if (val == 2) {
-			fx706_restore_auto(d, "manual disable");
+			fx706_restore_auto(d, "manual disable", false, false);
 			return 0;
 		}
+
 		mutex_lock(&d->lock);
-		ret = ec_set_test_mode_locked(d, true);
+		if (d->suspended || d->shutting_down) {
+			mutex_unlock(&d->lock);
+			return -EBUSY;
+		}
+		if (d->manual_mode) {
+			d->last_kick = jiffies;
+			mod_delayed_work(system_wq, &d->watchdog,
+					 msecs_to_jiffies(WATCHDOG_MS));
+			mutex_unlock(&d->lock);
+			return 0;
+		}
+		if (fx706_in_backoff_locked(d)) {
+			mutex_unlock(&d->lock);
+			return -EIO;
+		}
+
+		ret = fx706_glk_lock(&glk_held, &glk_handle);
+		if (!ret) {
+			ret = ec_set_test_mode_raw(d, true);
+			fx706_glk_unlock(glk_held, glk_handle);
+		}
+		fx706_record_result_locked(d, ret);
 		if (!ret) {
 			d->last_kick = jiffies;
-			schedule_delayed_work(&d->watchdog,
-					      msecs_to_jiffies(WATCHDOG_MS));
+			mod_delayed_work(system_wq, &d->watchdog,
+					 msecs_to_jiffies(WATCHDOG_MS));
 		}
 		mutex_unlock(&d->lock);
 		return ret;
@@ -322,25 +489,49 @@ static int fx706_write(struct device *dev, enum hwmon_sensor_types type,
 		if (val < 0 || val > 255)
 			return -EINVAL;
 		duty = (u8)val;
-		p[0] = 0x82;
-		p[1] = 0x35;
-		p[2] = duty;
 
 		mutex_lock(&d->lock);
+		if (d->suspended || d->shutting_down) {
+			mutex_unlock(&d->lock);
+			return -EBUSY;
+		}
 		if (!d->manual_mode) {
 			mutex_unlock(&d->lock);
 			return -EPERM;
 		}
-		ret = ec_select_fan_locked(channel);
-		if (!ret)
-			ret = ec_ready_probe_locked(NULL);
-		if (!ret)
-			ret = ec_send_cmd_locked(0xDD, p, 3, false, NULL);
+		/* Steady duty keepalive: feed watchdog with zero EC bus I/O */
+		if (d->pwm_valid[channel] && d->last_pwm[channel] == duty) {
+			d->last_kick = jiffies;
+			mod_delayed_work(system_wq, &d->watchdog,
+					 msecs_to_jiffies(WATCHDOG_MS));
+			mutex_unlock(&d->lock);
+			return 0;
+		}
+		if (fx706_in_backoff_locked(d)) {
+			mutex_unlock(&d->lock);
+			return -EIO;
+		}
+
+		p[0] = 0x82;
+		p[1] = 0x35;
+		p[2] = duty;
+
+		ret = fx706_glk_lock(&glk_held, &glk_handle);
+		if (!ret) {
+			ret = ec_select_fan_raw(d, channel);
+			if (!ret)
+				ret = ec_ready_probe_raw(NULL);
+			if (!ret)
+				ret = ec_send_cmd_raw(0xDD, p, 3, false, NULL);
+			fx706_glk_unlock(glk_held, glk_handle);
+		}
+		fx706_record_result_locked(d, ret);
 		if (!ret) {
 			d->last_pwm[channel] = duty;
+			d->pwm_valid[channel] = true;
 			d->last_kick = jiffies;
-			schedule_delayed_work(&d->watchdog,
-					      msecs_to_jiffies(WATCHDOG_MS));
+			mod_delayed_work(system_wq, &d->watchdog,
+					 msecs_to_jiffies(WATCHDOG_MS));
 		}
 		mutex_unlock(&d->lock);
 		return ret;
@@ -374,6 +565,8 @@ static const struct hwmon_chip_info fx706_chip_info = {
 static int __init fx706_init(void)
 {
 	static const u8 p_cnt[3] = { 0x02, 0x30, 0x00 };
+	bool glk_held = false;
+	u32 glk_handle = 0;
 	u8 ready = 0, cnt = 0;
 	int ret;
 
@@ -391,11 +584,16 @@ static int __init fx706_init(void)
 
 	mutex_init(&g_data->lock);
 	INIT_DELAYED_WORK(&g_data->watchdog, fx706_watchdog_fn);
+	fx706_invalidate_caches_locked(g_data);
 
 	mutex_lock(&g_data->lock);
-	ret = ec_ready_probe_locked(&ready);
-	if (!ret)
-		ret = ec_send_cmd_locked(0xDD, p_cnt, 3, true, &cnt);
+	ret = fx706_glk_lock(&glk_held, &glk_handle);
+	if (!ret) {
+		ret = ec_ready_probe_raw(&ready);
+		if (!ret)
+			ret = ec_send_cmd_raw(0xDD, p_cnt, 3, true, &cnt);
+		fx706_glk_unlock(glk_held, glk_handle);
+	}
 	mutex_unlock(&g_data->lock);
 
 	if (ret) {
@@ -405,7 +603,7 @@ static int __init fx706_init(void)
 	}
 
 	g_data->fan_count = cnt;
-	pr_info("fx706_fan: EC ready=0x%02x, fan_count=%u, allow_write=%d\n",
+	pr_info("fx706_fan v2.0: EC ready=0x%02x, fan_count=%u, allow_write=%d (ACPI-GLK + suspend-gate + dedup)\n",
 		ready, cnt, allow_write);
 
 	g_data->pdev = platform_device_register_simple("fx706_fan", -1, NULL, 0);
@@ -445,17 +643,18 @@ static void __exit fx706_exit(void)
 	unregister_reboot_notifier(&g_data->reboot_nb);
 	unregister_pm_notifier(&g_data->pm_nb);
 	hwmon_device_unregister(g_data->hdev);
-	fx706_restore_auto(g_data, "module unload");
+	fx706_restore_auto(g_data, "module unload", false, true);
 	platform_device_unregister(g_data->pdev);
 	kfree(g_data);
 	g_data = NULL;
 	release_region(EC_DATA_PORT, 2);
-	pr_info("fx706_fan: unloaded cleanly\n");
+	pr_info("fx706_fan v2.0: unloaded cleanly\n");
 }
 
 module_init(fx706_init);
 module_exit(fx706_exit);
 
 MODULE_LICENSE("GPL");
+MODULE_VERSION("2.0");
 MODULE_AUTHOR("FX706HF Local");
-MODULE_DESCRIPTION("ASUS FX706HF EC Fan Controller (0x25C/0x25D)");
+MODULE_DESCRIPTION("ASUS FX706HF Hardened EC Fan Controller (0x25C/0x25D)");
