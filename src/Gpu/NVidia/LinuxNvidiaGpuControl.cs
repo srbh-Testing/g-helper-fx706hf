@@ -851,8 +851,8 @@ public class LinuxNvidiaGpuControl : IGpuControl
     }
 
     // The driver suspends an idle dGPU about 20 s after the last query.
-    private const long PollPauseMs = 30_000;
-    private const long MinPollMs = 60_000;
+    private const long PollPauseMs = 25_000;
+    private const long MinPollMs = 15_000;
     private const long MaxPollMs = 600_000;
     private static long _pollMs = MinPollMs;
     private static long _pollUntil = Environment.TickCount64 + MinPollMs;
@@ -869,11 +869,11 @@ public class LinuxNvidiaGpuControl : IGpuControl
         if (ShouldSkipDgpuTelemetry())
         {
             _pollMs = MinPollMs;
-            _pollUntil = 0;
+            _pollUntil = Environment.TickCount64 + MinPollMs;
             return true;
         }
         string? powerDir = Path.GetDirectoryName(_rtStatusPath);
-        if (powerDir == null || File.Exists(Path.Combine(powerDir, "runtime_usage"))
+        if (powerDir == null
             || SysfsHelper.ReadAttribute(Path.Combine(powerDir, "control")) != "auto")
             return false;
         if (now >= _pollUntil)
