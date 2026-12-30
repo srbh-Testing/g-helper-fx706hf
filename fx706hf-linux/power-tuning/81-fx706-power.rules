@@ -1,0 +1,9 @@
+# ASUS TUF FX706HF (Intel Tiger Lake-H / HM570)
+# Enables PCI Runtime PM (auto) on idle/bus devices so CPU reaches Package C6/C7/C8 (~0.86 W idle).
+# Verify BDF addresses with `lspci` if adapting to a different board or kernel.
+ACTION=="add|bind", SUBSYSTEM=="pci", KERNEL=="0000:2f:00.0", ATTR{power/control}="auto"
+ACTION=="add|bind", SUBSYSTEM=="pci", KERNEL=="0000:2e:00.0", ATTR{power/control}="auto"
+ACTION=="add|bind", SUBSYSTEM=="pci", KERNEL=="0000:02:00.0", ATTR{power/control}="auto"
+ACTION=="add|bind", SUBSYSTEM=="pci", KERNEL=="0000:00:08.0", ATTR{power/control}="auto"
+ACTION=="add|bind", SUBSYSTEM=="pci", KERNEL=="0000:00:0a.0", ATTR{power/control}="auto"
+ACTION=="add|bind", SUBSYSTEM=="pci", KERNEL=="0000:00:14.2", ATTR{power/control}="auto"
