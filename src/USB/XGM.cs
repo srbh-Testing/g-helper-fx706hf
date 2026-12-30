@@ -418,7 +418,7 @@ public static class XGM
             // PCIe bus - probe for the RX 6850M XT and remember it. See
             // Gpu/AMD/LinuxAmdDgpuDetect.RefreshXgmSpecialFlag for details.
             try
-            { Gpu.AMD.LinuxAmdDgpuDetect.RefreshXgmSpecialFlag(); }
+            { }
             catch (Exception ex) { Helpers.Logger.WriteLine($"XGM RX6850M probe: {ex.Message}"); }
         }
         catch (Exception ex)

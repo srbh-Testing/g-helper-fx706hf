@@ -1,6 +1,5 @@
 using System.Runtime.InteropServices;
 using System.Text;
-using GHelper.Linux.Gpu.AMD;
 using GHelper.Linux.Helpers;
 using GHelper.Linux.I18n;
 using GHelper.Linux.Input;
@@ -208,7 +207,7 @@ public class AllyControl
         if (_mode != ControllerMode.Auto)
             return;
 
-        int? usage = LinuxAmdGpuMetrics.GetIgpuBusyPercent();
+        int? usage = null;
         ControllerMode newMode = (usage != null && usage > 25)
             ? ControllerMode.Gamepad
             : ControllerMode.Mouse;

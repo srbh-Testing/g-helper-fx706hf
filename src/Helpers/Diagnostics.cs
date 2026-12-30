@@ -56,11 +56,9 @@ public static class Diagnostics
         // GPU drivers (NVIDIA + AMD): version, modules, install method,
         // PCI bind state, runtime power state, initramfs presence
         AppendNvidia(sb);
-        AppendAmdGpu(sb);
 
         // AMD SMU tuning state (ryzenadj): family, supported params,
         // live/saved/stock limits
-        AppendRyzenSmu(sb);
 
         // Displays: connectors, compositor, current refresh
         AppendDisplays(sb);
@@ -966,61 +964,6 @@ public static class Diagnostics
     // AMD GPU diagnostics. Useful on AMD APUs (iGPU only) as well as
     // hybrid AMD + AMD dGPU laptops. The amdgpu kernel driver carries
     // version through DRM IOCTL but we read what's cheaply available.
-    private static void AppendAmdGpu(StringBuilder sb)
-    {
-        sb.AppendLine("--- AMD GPU ---");
-
-        bool amdgpuLoaded = Directory.Exists("/sys/module/amdgpu");
-        if (!amdgpuLoaded)
-        {
-            sb.AppendLine("  Kernel driver: not loaded");
-            sb.AppendLine();
-            return;
-        }
-
-        // Module file path tells us where amdgpu came from.
-        var modulePath = Platform.Linux.SysfsHelper.RunCommand("modinfo", "-F filename amdgpu");
-        if (!string.IsNullOrWhiteSpace(modulePath))
-            sb.AppendLine($"  Module path: {modulePath.Trim()}");
-
-        // amdgpu version string (kernel module). Most kernels expose this
-        // as a srcversion or via /sys/module/amdgpu/version (not always
-        // present), so do a best-effort read.
-        var amdVersion = Platform.Linux.SysfsHelper.ReadAttribute("/sys/module/amdgpu/version")
-                       ?? Platform.Linux.SysfsHelper.ReadAttribute("/sys/module/amdgpu/srcversion");
-        if (!string.IsNullOrEmpty(amdVersion))
-            sb.AppendLine($"  Module version: {amdVersion}");
-
-        // Enumerate all AMD GPU PCI devices (iGPU + dGPU on hybrid AMD
-        // laptops). Mainly to surface power state on each card.
-        var amdBdfs = FindAllPciGpuBdfs(vendorId: "0x1002");
-        if (amdBdfs.Count == 0)
-        {
-            sb.AppendLine("  PCI devices: (none with vendor 0x1002 + display class)");
-        }
-        else
-        {
-            for (int i = 0; i < amdBdfs.Count; i++)
-            {
-                var label = amdBdfs.Count == 1 ? "  GPU" : $"  GPU[{i}]";
-                AppendPciDeviceState(sb, amdBdfs[i], label);
-            }
-        }
-
-        // rocm-smi is the AMD analogue of nvidia-smi but rarely installed.
-        // Try it anyway; silent failure if not present.
-        var rocm = Platform.Linux.SysfsHelper.RunCommandWithTimeout(
-            "rocm-smi", "--showproductname --csv", 3000);
-        if (!string.IsNullOrWhiteSpace(rocm))
-        {
-            var firstNonEmpty = rocm.Split('\n').FirstOrDefault(l =>
-                !string.IsNullOrWhiteSpace(l) && !l.StartsWith("===") && !l.StartsWith("device,"));
-            if (!string.IsNullOrWhiteSpace(firstNonEmpty))
-                sb.AppendLine($"  rocm-smi: {firstNonEmpty.Trim()}");
-        }
-
-        sb.AppendLine();
-    }
 
     // Walks /sys/bus/pci/devices/* and returns the BDF of the first device
     // matching the requested vendor ID with PCI class 0x0300 (VGA display
@@ -1068,19 +1011,6 @@ public static class Diagnostics
         return result;
     }
 
-    private static void AppendRyzenSmu(StringBuilder sb)
-    {
-        sb.AppendLine("--- AMD SMU (ryzenadj) ---");
-        try
-        {
-            sb.Append(Platform.Linux.RyzenPower.Shared.DebugDump());
-        }
-        catch (Exception ex)
-        {
-            sb.AppendLine($"  (state unavailable: {ex.Message})");
-        }
-        sb.AppendLine();
-    }
 
     // Appends a multi-line block describing a PCI device's bind state and
     // runtime power state. Used by both AppendNvidia and AppendAmdGpu so
@@ -1347,14 +1277,6 @@ public static class Diagnostics
         }
         sb.AppendLine($"  custom bindings    : {bindingCount}");
 
-        // iGPU metrics snapshot - what the auto-mode timer sees.
-        int? busy = Gpu.AMD.LinuxAmdGpuMetrics.GetIgpuBusyPercent();
-        float? power = Gpu.AMD.LinuxAmdGpuMetrics.GetIgpuPowerWatts();
-        int? temp = Gpu.AMD.LinuxAmdGpuMetrics.GetIgpuTempCelsius();
-        sb.AppendLine($"  iGPU available     : {Gpu.AMD.LinuxAmdGpuMetrics.IsAvailable}");
-        sb.AppendLine($"  iGPU busy %        : {(busy.HasValue ? busy.ToString() : "(n/a)")}");
-        sb.AppendLine($"  iGPU power W       : {(power.HasValue ? power.Value.ToString("0.0") : "(n/a)")}");
-        sb.AppendLine($"  iGPU temp °C       : {(temp.HasValue ? temp.ToString() : "(n/a)")}");
 
         sb.AppendLine();
     }

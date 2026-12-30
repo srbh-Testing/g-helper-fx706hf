@@ -765,29 +765,8 @@ public static class SysfsHelper
         return DefaultGpuHelperInstallPath;
     }
 
-    public static string RyzenadjPath => ResolveRyzenadjPath();
 
-    /// <summary>Where the bundled ryzenadj CLI should be installed.
-    /// A read-only /usr/local (sealed SteamOS, KDE Linux) moves it to /etc.</summary>
-    internal static string DefaultRyzenadjInstallPath =>
-        ImmutableOs.IsReadOnly("/usr/local")
-            ? "/etc/ghelper/ryzenadj"
-            : "/usr/local/lib/ghelper/ryzenadj";
 
-    private static string ResolveRyzenadjPath()
-    {
-        // NixOS: module puts the nixpkgs ryzenadj on PATH
-        var nixPath = NixOS.ResolveRyzenadj();
-        if (nixPath != null)
-            return nixPath;
-
-        // TODO needs to be removed at some point. /opt/ghelper is the legacy user-owned location, used only until Repair.
-        foreach (var p in new[] { "/usr/local/lib/ghelper/ryzenadj", "/etc/ghelper/ryzenadj", "/opt/ghelper/ryzenadj" })
-            if (System.IO.File.Exists(p))
-                return p;
-
-        return DefaultRyzenadjInstallPath;
-    }
 
     internal static string ResolvePkexecPath(string? pathVariable)
     {

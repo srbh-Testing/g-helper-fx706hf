@@ -235,25 +235,6 @@ public class ModeControl
             // CPU undervolt (independent of auto_apply_power - uses its own auto_uv flag)
             AutoCpuUndervolt();
 
-            // G614F / G814F / G733P rescue: EC overwrites freshly-applied
-            // PPT/CO values ~3-4 s after a mode switch. Schedule a single
-            // delayed re-apply 5 s later to defeat the overwrite.
-            if (Helpers.AppConfig.IsReapplyRyzen())
-            {
-                _ = Task.Delay(5000).ContinueWith(_ =>
-                {
-                    try
-                    {
-                        Helpers.Logger.WriteLine("IsReapplyRyzen: 5 s rescue CPU undervolt pass");
-                        AutoCpuUndervolt();
-                    }
-                    catch (Exception ex)
-                    {
-                        Helpers.Logger.WriteLine("IsReapplyRyzen rescue failed", ex);
-                    }
-                });
-            }
-
             // CPU Boost override
             if (autoBoost >= 0)
             {
@@ -362,7 +343,6 @@ public class ModeControl
             int mode = Modes.GetCurrent();
             AutoFans(mode);
             AutoCpuPower(mode);
-            Platform.Linux.RyzenPower.Shared.ReapplyTempLimit();
         }
         catch (Exception ex)
         {
@@ -730,21 +710,17 @@ public class ModeControl
     // (RyzenSmu, CO steps); Intel uses the OC voltage-offset mailbox
     // (IntelUndervolt, millivolts). Exactly one backend is available per machine.
 
-    // Last offset the app applied (Windows _cpuUV/_igpuUV); auto mode resets only these, so a BIOS offset stays.
-    private static int _cpuUV, _igpuUV;
+    private static int _cpuUV;
 
     /// <summary>Apply or reset CPU undervolt for the current mode (the "auto_uv" flag).</summary>
     public void AutoCpuUndervolt()
     {
-        if (App.IntelUv?.IsAvailable == true)
-        {
-            if (Helpers.AppConfig.IsMode("auto_uv"))
-                SetIntelUv();
-            else if (_cpuUV != 0)
-                ResetIntelUv();
+        if (App.IntelUv?.IsAvailable != true)
             return;
-        }
-        AutoRyzen();
+        if (Helpers.AppConfig.IsMode("auto_uv"))
+            SetIntelUv();
+        else if (_cpuUV != 0)
+            ResetIntelUv();
     }
 
     /// <summary>Apply the current mode's saved CPU undervolt (UI "Apply" button).</summary>
@@ -752,8 +728,6 @@ public class ModeControl
     {
         if (App.IntelUv?.IsAvailable == true)
             SetIntelUv();
-        else
-            SetRyzen();
     }
 
     /// <summary>Reset CPU undervolt to stock voltage (UI "Reset" button).</summary>
@@ -761,8 +735,6 @@ public class ModeControl
     {
         if (App.IntelUv?.IsAvailable == true)
             ResetIntelUv();
-        else
-            ResetRyzen(force: true);
     }
 
     /// <summary>Apply the current mode's saved cpu_uv_mv offset via the Intel mailbox.</summary>
@@ -788,57 +760,11 @@ public class ModeControl
     // Ryzen Curve Optimizer undervolt (mirrors Windows ModeControl.AutoRyzen/SetRyzen/ResetRyzen/SetUV)
 
     /// <summary>Apply or reset CPU undervolt for the current mode, based on "auto_uv" flag.</summary>
-    public void AutoRyzen()
-    {
-        if (App.Smu == null || !App.Smu.IsAvailable)
-            return;
-        if (Helpers.AppConfig.IsMode("auto_uv"))
-            SetRyzen();
-        else
-            ResetRyzen();
-    }
 
     /// <summary>Apply the current mode's saved cpu_uv value to the SMU.</summary>
-    public void SetRyzen()
-    {
-        int cpuUV = Helpers.AppConfig.GetMode("cpu_uv", 0);
-        SetUV(cpuUV);
-        if (App.Smu?.IsIGpuSupported == true)
-        {
-            int igpuUV = Helpers.AppConfig.GetMode("igpu_uv", 0);
-            if (igpuUV != 0)
-            {
-                if (App.Smu.SetIGpuCoAll(igpuUV))
-                {
-                    _igpuUV = igpuUV;
-                    Helpers.Logger.WriteLine($"Ryzen iGPU UV: igpu_uv={igpuUV} applied");
-                }
-                else
-                    Helpers.Logger.WriteLine($"Ryzen iGPU UV: igpu_uv={igpuUV} apply FAILED");
-            }
-        }
-    }
 
     /// <summary>Reset CPU undervolt to 0 (stock voltage). Without force, only what the app applied.</summary>
-    public void ResetRyzen(bool force = false)
-    {
-        if (force || _cpuUV != 0)
-            SetUV(0);
-        if (App.Smu?.IsIGpuSupported == true && (force || _igpuUV != 0) && App.Smu.SetIGpuCoAll(0))
-            _igpuUV = 0;
-    }
 
-    private static void SetUV(int cpuUV)
-    {
-        cpuUV = Math.Clamp(cpuUV, Platform.Linux.RyzenSmu.MinCPUUV, Platform.Linux.RyzenSmu.MaxCPUUV);
-        if (App.Smu?.SetCoAll(cpuUV) == true)
-        {
-            _cpuUV = cpuUV;
-            Helpers.Logger.WriteLine($"Ryzen UV: cpu_uv={cpuUV} applied");
-        }
-        else
-            Helpers.Logger.WriteLine($"Ryzen UV: cpu_uv={cpuUV} apply FAILED");
-    }
 
     /// <summary>
     /// Read back PPT values after writing to confirm they took effect.

@@ -165,11 +165,10 @@ public static partial class Installer
     private static readonly Dictionary<string, string> LegacyHelperPaths = new()
     {
         ["gpu_helper"] = "/opt/ghelper/gpu-helper",
-        ["ryzenadj"] = "/opt/ghelper/ryzenadj",
     };
 
     // TODO needs to be removed at some point. sudoers last: it must name helpers already in place.
-    private static readonly string[] HelperPathGroup = ["gpu_helper", "ryzenadj", "gpu_boot_script", "sudoers"];
+    private static readonly string[] HelperPathGroup = ["gpu_helper", "gpu_boot_script", "sudoers"];
 
     private const string BootService = "ghelper-gpu-boot.service";
     private const string HicolorDir = "/usr/share/icons/hicolor";
@@ -197,17 +196,6 @@ public static partial class Installer
                 Id = "gpu_helper", NameKey = "sysfiles_name_gpu_helper",
                 Resource = "gpu-helper", Dest = GpuHelperDest,
                 Mode = M755, RootRequired = true, RootOwned = true,
-            },
-            new ManagedFile
-            {
-                // Upstream RyzenAdj CLI (static build, vendored from GitHub
-                // releases). SMU power/temp/current tuning on AMD Ryzen APUs;
-                // NotApplicable elsewhere so non-Ryzen machines never see it
-                // in the install/update prompts.
-                Id = "ryzenadj", NameKey = "sysfiles_name_ryzenadj",
-                Resource = "ryzenadj", Dest = RyzenadjDest,
-                Mode = M755, RootRequired = true, RootOwned = true,
-                AppliesWhen = RyzenApplies,
             },
             new ManagedFile
             {
@@ -451,13 +439,6 @@ public static partial class Installer
     /// /usr/local moves it to /etc/ghelper.</summary>
     internal static string GpuHelperDest => SysfsHelper.DefaultGpuHelperInstallPath;
 
-    internal static string RyzenadjDest => SysfsHelper.DefaultRyzenadjInstallPath;
-
-    /// <summary>ryzenadj is only useful on AMD Ryzen APUs; on other CPUs the
-    /// binary and its sudoers line are NotApplicable (never advertised in the
-    /// startup prompt or the Updates integrity panel).</summary>
-    private static bool RyzenApplies() => Platform.Linux.RyzenPower.IsRyzenCpu;
-
     /// <summary>
     /// sudoers rule. References the root-owned helpers that are also managed
     /// here. The gpu-block-helper line is only emitted where the GPU boot
@@ -473,8 +454,6 @@ public static partial class Installer
         if (BootGpuApplies())
             sb.Append("ALL ALL=(root) NOPASSWD: /usr/local/lib/ghelper/gpu-block-helper.sh\n");
         sb.Append($"ALL ALL=(root) NOPASSWD: {GpuHelperDest}\n");
-        if (RyzenApplies())
-            sb.Append($"ALL ALL=(root) NOPASSWD: {RyzenadjDest}\n");
         return Encoding.UTF8.GetBytes(sb.ToString());
     }
 
@@ -627,13 +606,6 @@ public static partial class Installer
                 return Platform.Linux.NixOS.ResolveGpuBlockHelper() != null
                     ? FileState.Ok : FileState.Missing;
 
-            case "ryzenadj":
-                // nixpkgs package, added to PATH by the module.
-                if (!f.Applies())
-                    return FileState.NotApplicable;
-                return Platform.Linux.NixOS.ResolveRyzenadj() != null
-                    ? FileState.Ok : FileState.Missing;
-
             case "udev_rules":
                 // Module ships these via services.udev.packages (symlink into
                 // /etc/udev/rules.d from the read-only store).
@@ -686,7 +658,6 @@ public static partial class Installer
     {
         "gpu_helper" => Platform.Linux.NixOS.ResolveGpuHelper() ?? f.Dest,
         "gpu_block_helper" => Platform.Linux.NixOS.ResolveGpuBlockHelper() ?? f.Dest,
-        "ryzenadj" => Platform.Linux.NixOS.ResolveRyzenadj() ?? f.Dest,
         "desktop" => Platform.Linux.NixOS.DesktopFilePath() ?? f.Dest,
         "icon" => Platform.Linux.NixOS.IconFilePath() ?? f.Dest,
         "udev_rules" => f.Dest,   // real (store symlink into /etc)
@@ -766,7 +737,6 @@ public static partial class Installer
 
         string gpuHelperPath = GpuHelperDest;
         string blockHelperPath = "/usr/local/lib/ghelper/gpu-block-helper.sh";
-        string ryzenadjPath = RyzenadjDest;
 
         // NixOS: the sudoers rule references the nix store paths. The resolvers
         // already return the store path (symlink followed), which is what the
@@ -775,7 +745,6 @@ public static partial class Installer
         {
             gpuHelperPath = Platform.Linux.NixOS.ResolveGpuHelper() ?? gpuHelperPath;
             blockHelperPath = Platform.Linux.NixOS.ResolveGpuBlockHelper() ?? blockHelperPath;
-            ryzenadjPath = Platform.Linux.NixOS.ResolveRyzenadj() ?? ryzenadjPath;
         }
 
         bool gpuHelper = HasNopasswd(listing, gpuHelperPath);
@@ -783,8 +752,7 @@ public static partial class Installer
         // applies; its sudoers line is not emitted elsewhere. Same for
         // ryzenadj on non-Ryzen CPUs.
         bool blockHelper = !BootGpuApplies() || HasNopasswd(listing, blockHelperPath);
-        bool ryzenadj = !RyzenApplies() || HasNopasswd(listing, ryzenadjPath);
-        return gpuHelper && blockHelper && ryzenadj ? FileState.Ok : FileState.Missing;
+        return gpuHelper && blockHelper ? FileState.Ok : FileState.Missing;
     }
 
     /// <summary>True if the sudo policy listing grants passwordless access to

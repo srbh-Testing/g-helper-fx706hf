@@ -2378,14 +2378,6 @@ public partial class MainWindow : Window
         // iGPU sensors (refreshed lazily; the existing tray sensor timer
         // could also call this, but for now a one-shot on panel show is
         // enough to verify rendering).
-        int? busy = Gpu.AMD.LinuxAmdGpuMetrics.GetIgpuBusyPercent();
-        float? power = Gpu.AMD.LinuxAmdGpuMetrics.GetIgpuPowerWatts();
-        if (busy != null || power != null)
-        {
-            labelAllyMetrics.Text =
-                (busy != null ? $"{busy}% " : "") +
-                (power != null ? $"{power.Value:0.0}W" : "");
-        }
     }
 
     private void ButtonControllerMode_Click(object? sender, RoutedEventArgs e)
@@ -2784,9 +2776,6 @@ public partial class MainWindow : Window
                 }
             }
 
-            try
-            { Gpu.AMD.LinuxAmdDgpuDetect.RefreshXgmSpecialFlag(); }
-            catch (Exception ex) { Helpers.Logger.WriteLine($"XGM RX6850M probe: {ex.Message}"); }
         });
 
         _xgmToggling = false;

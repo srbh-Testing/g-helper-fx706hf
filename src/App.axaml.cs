@@ -6,7 +6,6 @@ using Avalonia.Markup.Xaml;
 using Avalonia.Platform;
 using GHelper.Linux.Display;
 using GHelper.Linux.Gpu;
-using GHelper.Linux.Gpu.AMD;
 using GHelper.Linux.Gpu.NVidia;
 using GHelper.Linux.Helpers;
 using GHelper.Linux.I18n;
@@ -28,7 +27,6 @@ public class App : Application
     public static IInputHandler? Input { get; private set; }
     public static IAudioControl? Audio { get; private set; }
     public static IDisplayControl? Display { get; private set; }
-    public static RyzenSmu? Smu { get; private set; }
     public static IntelUndervolt? IntelUv { get; private set; }
     public static IGpuControl? GpuControl { get; set; }
 
@@ -509,17 +507,6 @@ public class App : Application
         Audio = new LinuxAudioControl();
         Display = new LinuxDisplayControl();
 
-        Smu = new RyzenSmu();
-        Logger.WriteLine(Smu.IsAvailable
-            ? "Ryzen Curve Optimizer: available via ryzen_smu driver"
-            : $"Ryzen Curve Optimizer: unavailable ({Smu.UnavailableReason})");
-
-        // Re-apply saved ryzenadj values (SMU resets on reboot). Off the UI
-        // thread; non-interactive inside, so no auth prompt can appear.
-        // After 4 s: amdgpu uses the SMU while the desktop starts.
-        if (Platform.Linux.RyzenPower.IsRyzenCpu)
-            Task.Delay(4000).ContinueWith(_ => Platform.Linux.RyzenPower.Shared.ApplySavedOnStart());
-
         IntelUv = new IntelUndervolt();
         if (IntelUv.IsAvailable)
             Logger.WriteLine("Intel CPU undervolt: available (MSR 0x150 mailbox)");
@@ -567,20 +554,7 @@ public class App : Application
 
     /// <summary>The installer wrote root files. If the SMU had no write access at startup,
     /// wait for the udev rule and check again, so undervolt needs no app restart.</summary>
-    public static void RecheckSmuAccess()
-    {
-        var smu = Smu;
-        if (smu?.NoWriteAccess != true)
-            return;
-        Task.Run(() =>
-        {
-            if (!smu.WaitForWriteAccess(TimeSpan.FromSeconds(10)))
-                return;
-            Smu = new RyzenSmu();
-            if (Smu.IsAvailable)
-                Mode?.AutoRyzen();
-        });
-    }
+    public static void RecheckSmuAccess() { }
 
     private void LogFeatureDetection()
     {
@@ -632,14 +606,6 @@ public class App : Application
                 return;
             }
 
-            var amd = new LinuxAmdGpuControl();
-            if (amd.IsAvailable())
-            {
-                GpuControl = amd;
-                Logger.WriteLine($"GPU Control: AMD - {amd.GetGpuName() ?? "Unknown"}");
-                return;
-            }
-
             Logger.WriteLine("GPU Control: No dGPU detected");
         }
         catch (Exception ex)
@@ -660,15 +626,6 @@ public class App : Application
                 GpuControl = nvidia;
                 Logger.WriteLine($"GPU Control: re-detected NVIDIA - {nvidia.GetGpuName() ?? "Unknown"}");
                 return;
-            }
-            // Without the NVIDIA driver at startup this is the iGPU
-            if (GpuControl?.IsAvailable() == true)
-                return;
-            var amd = new LinuxAmdGpuControl();
-            if (amd.IsAvailable())
-            {
-                GpuControl = amd;
-                Logger.WriteLine($"GPU Control: re-detected AMD - {amd.GetGpuName() ?? "Unknown"}");
             }
         }
         catch (Exception ex)
