@@ -31,6 +31,7 @@ public class LinuxAsusWmi : IHardwareControl
     private string? _asusFanCurveHwmonDir; // Hwmon with pwm*_auto_point* files (fan curve control)
     private string? _asusBaseHwmonDir;     // Base ASUS hwmon (temps, etc.)
     private string? _cpuTempHwmonDir;      // CPU temperature hwmon (coretemp/k10temp)
+    private string? _ecGpuThermalTempPath; // Passive BIOS/EC GPU thermal zone (FX706HF SEN3)
     private string? _batteryDir;
     private volatile bool _eventListening;
     private readonly List<FileStream> _eventStreams = new();  // Track open evdev streams for Dispose()
@@ -76,6 +77,7 @@ public class LinuxAsusWmi : IHardwareControl
 
         _cpuTempHwmonDir = SysfsHelper.FindHwmonByName("coretemp")   // Intel
                         ?? SysfsHelper.FindHwmonByName("k10temp");    // AMD
+        _ecGpuThermalTempPath = FindThermalZoneTempPath("SEN3");
 
         _batteryDir = SysfsHelper.FindBattery();
 
@@ -106,6 +108,8 @@ public class LinuxAsusWmi : IHardwareControl
 
         if (_cpuTempHwmonDir != null)
             Helpers.Logger.WriteLine($"CPU temp hwmon: {_cpuTempHwmonDir}");
+        if (_ecGpuThermalTempPath != null)
+            Helpers.Logger.WriteLine($"EC GPU thermal zone (SEN3): {_ecGpuThermalTempPath}");
 
         if (_batteryDir != null)
             Helpers.Logger.WriteLine($"Battery found: {_batteryDir}");
@@ -1255,6 +1259,27 @@ public class LinuxAsusWmi : IHardwareControl
         return -1;
     }
 
+    private static string? FindThermalZoneTempPath(string zoneType)
+    {
+        try
+        {
+            if (!Directory.Exists(SysfsHelper.Thermal))
+                return null;
+            foreach (var zone in Directory.GetDirectories(SysfsHelper.Thermal, "thermal_zone*"))
+            {
+                var type = SysfsHelper.ReadAttribute(Path.Combine(zone, "type"));
+                if (string.Equals(type, zoneType, StringComparison.OrdinalIgnoreCase))
+                {
+                    var tempPath = Path.Combine(zone, "temp");
+                    if (File.Exists(tempPath))
+                        return tempPath;
+                }
+            }
+        }
+        catch { }
+        return null;
+    }
+
     private int GetGpuTemp()
     {
         // Skip every NVIDIA read while the dGPU is suspended or idle with
@@ -1265,6 +1290,17 @@ public class LinuxAsusWmi : IHardwareControl
 
         // Readings at or above 125 C are sensor glitches, drop them.
         const int MaxValidTemp = 125;
+
+        // Passive BIOS/EC dGPU sensor (FX706HF SEN3): ~0.05 ms sysfs read,
+        // zero NVML subprocess spawns, zero RTD3 wakeups. Reports 0 C in D3cold.
+        if (_ecGpuThermalTempPath != null)
+        {
+            int ecTemp = SysfsHelper.ReadInt(_ecGpuThermalTempPath, -1) / 1000;
+            if (ecTemp > 0 && ecTemp < MaxValidTemp)
+                return ecTemp;
+            if (ecTemp == 0 && nvSkip)
+                return -1;
+        }
 
         // Try NVIDIA hwmon (cached lookup, no repeated filesystem scan)
         var nvidiaHwmon = nvSkip ? null : SysfsHelper.FindHwmonByName("nvidia");

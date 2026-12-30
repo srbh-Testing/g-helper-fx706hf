@@ -32,7 +32,7 @@ Install the `.NET 10 SDK` first, then install build, DKMS, and eBPF dependencies
 - **Ubuntu / Debian:**
 ```bash
 sudo apt-get update
-sudo apt-get install -y build-essential dkms linux-headers-$(uname -r) clang libbpf-dev libbpf1
+sudo apt-get install -y build-essential dkms linux-headers-$(uname -r) clang libbpf-dev libbpf1 thermald intel-media-va-driver-non-free
 ```
 - **Other distros (equivalent packages):**
   - **Fedora:** `kernel-devel`, `dkms`, `gcc`, `make`, `clang`, `libbpf-devel` (plus `nvidia-powerd` / `akmod-nvidia` from RPM Fusion; `prime-select` is Ubuntu-specific).
@@ -128,6 +128,7 @@ sudo cp fx706hf-linux/power-tuning/fx706hf-powersave.conf /etc/modprobe.d/
 sudo cp fx706hf-linux/power-tuning/99-fx706hf-power.conf /etc/sysctl.d/
 sudo cp fx706hf-linux/power-tuning/80-fx706hf-nvidia-pm.rules /etc/udev/rules.d/
 sudo cp fx706hf-linux/power-tuning/81-fx706-power.rules /etc/udev/rules.d/
+sudo cp fx706hf-linux/power-tuning/82-fx706-epp.rules /etc/udev/rules.d/
 sudo cp fx706hf-linux/power-tuning/85-fx706hf-powersave.rules /etc/udev/rules.d/
 sudo cp fx706hf-linux/power-tuning/zram-generator.conf /etc/systemd/
 
@@ -150,7 +151,8 @@ sudo update-initramfs -u
 | `fx706hf-nvidia-rtd3.conf` | `/etc/modprobe.d/` | Sets `NVreg_DynamicPowerManagement=0x02` and `NVreg_DynamicPowerManagementVideoMemoryThreshold=200` so the RTX 2050 enters `D3cold` (`0 W`) at idle. |
 | `80-fx706hf-nvidia-pm.rules` | `/etc/udev/rules.d/` | Sets `power/control=auto` for the RTX 2050 GPU and its HDMI audio function (`0000:01:00.0` / `0000:01:00.1`). |
 | `81-fx706-power.rules` | `/etc/udev/rules.d/` | Sets `power/control=auto` on `add|bind` for the 6 devices below so Tiger Lake-H reaches **Package C6/C7/C8 (`~0.86 W`)** instead of staying stuck at `PC3`. |
-| `fx706hf-power.conf` | `/etc/tmpfiles.d/` | Grants non-root write access for Intel RAPL PL1/PL2, `no_turbo`, `max_perf_pct`, and `scaling_max_freq`. |
+| `82-fx706-epp.rules` | `/etc/udev/rules.d/` | Auto-switches Intel HWP EPP to `balance_power` on AC and `power` on Battery (prevents micro-spikes without hurting real load). |
+| `fx706hf-power.conf` | `/etc/tmpfiles.d/` | Grants non-root write access for Intel RAPL PL1/PL2, burst window `tau` (`constraint_0_time_window_us`), `no_turbo`, `max_perf_pct`, and `scaling_max_freq`. |
 | `fx706hf-powersave.conf` | `/etc/modprobe.d/` | Enables `snd_hda_intel` audio power-save (`power_save=1`). |
 | `99-fx706hf-power.conf` | `/etc/sysctl.d/` | Applies `nmi_watchdog=0` and `laptop_mode=5`. |
 | `85-fx706hf-powersave.rules` | `/etc/udev/rules.d/` | Applies SATA ALPM / power-save rules. |
@@ -185,7 +187,7 @@ Expected: All 6 devices show `control=auto` (and `0000:00:08.0` / `0000:00:14.2`
 
 **Revert:**
 ```bash
-sudo rm -f /etc/udev/rules.d/81-fx706-power.rules /etc/udev/rules.d/80-fx706hf-nvidia-pm.rules \
+sudo rm -f /etc/udev/rules.d/81-fx706-power.rules /etc/udev/rules.d/82-fx706-epp.rules /etc/udev/rules.d/80-fx706hf-nvidia-pm.rules \
            /etc/udev/rules.d/85-fx706hf-powersave.rules /etc/modprobe.d/fx706hf-nvidia-rtd3.conf \
            /etc/modprobe.d/fx706hf-powersave.conf /etc/tmpfiles.d/fx706hf-power.conf \
            /etc/sysctl.d/99-fx706hf-power.conf /etc/systemd/zram-generator.conf
@@ -254,6 +256,14 @@ Then open G-Helper once and configure:
 
 ---
 
+## Passive EC GPU Sensor (`SEN3`), Low-Wakeup Polling & RAPL `tau`
+
+- **Passive GPU Temp (`SEN3`):** `LinuxAsusWmi.GetGpuTemp()` reads the BIOS/EC `SEN3` thermal zone (`thermal_zone4`) first (~0.05 ms sysfs read, zero NVML spawns, zero dGPU wakeups). It reads `0 °C` in `D3cold` and tracks `nvidia-smi` within 0–1 °C under load.
+- **Idle Fan Polling:** `ManualFanService` dynamically scales its timer to `3s` idle / `1s` active with a `6s` keepalive (safely inside `fx706_fan`'s `15s` watchdog).
+- **Mode-Aware RAPL `tau`:** `IntelRapl.cs` tightens `constraint_0_time_window_us` to **`8s`** (Silent), **`10s`** (Balanced), and **`28s`** (Turbo) instead of the 32s default, preventing micro-bursts from heat-soaking the cooler. *(Note: `tcc_offset_degree_celsius` is BIOS-locked at `5` / `95 °C` on BIOS 312.)*
+
+---
+
 ## How Automatic dGPU Sleep Works (After Gaming or CUDA)
 
 1. When a game, CUDA job, or `__NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia <cmd>` starts, the RTX 2050 wakes to `active` (`D0`).
@@ -293,7 +303,7 @@ for h in /sys/class/hwmon/hwmon*; do
 done
 
 echo -e "\n=== 4. CPU Freq Cap ==="
-echo "no_turbo=$(cat /sys/devices/system/cpu/intel_pstate/no_turbo) max=$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq) kHz"
+echo "no_turbo=$(cat /sys/devices/system/cpu/intel_pstate/no_turbo) max=$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq) kHz epp=$(cat /sys/devices/system/cpu/cpu0/cpufreq/energy_performance_preference) tau=$(awk -v u="$(cat /sys/class/powercap/intel-rapl:0/constraint_0_time_window_us)" 'BEGIN{printf "%.1fs", u/1000000}')"
 ```
 
 **Expected healthy idle output:**

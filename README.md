@@ -14,12 +14,13 @@ Personal, debloated Linux fork of G-Helper tailored specifically for **ASUS TUF 
   - **Bearing Stall Guard:** Triggers BIOS Auto failsafe if `PWM >= 80` reads `0 RPM` for 20 seconds.
   - **Thermal Failsafes:** Instant handoff to BIOS Auto at `88°C` CPU / `83°C` GPU limits.
   - **Aligned RPM Graph & Sliders:** Real-RPM Y-axis sync with `Ramp up`, `Ramp down`, and `Fan shift` (`50%` neutral trim).
-  - **Test coverage:** Unit tests in `tests/GHelper.Linux.Tests/ManualFanTests.cs`.
+  - **Low-Wakeup Idle Polling** (`src/Fan/ManualFanService.cs`): Dynamic `3s` idle poll (`1s` active) with `6s` keepalive (2.5x margin inside the `15s` watchdog).
+- **Test coverage:** Unit tests in `tests/GHelper.Linux.Tests/ManualFanTests.cs`.
 - **Custom `fx706_fan` DKMS kernel module v2.0** (`fx706hf-linux/dkms-fx706-fan/fx706_fan.c`):
   - Hardened EC fan controller (`0x25C/0x25D`) with raw `0–255` PWM pass-through via hwmon, watchdog auto-restore to BIOS control on hang/crash, and clean BIOS handoff on suspend, reboot, or exit.
 
 ### 2. Intel RAPL Power Limits & Per-Mode CPU Frequency Cap (i5-11400H)
-- Direct `powercap` (`intel-rapl:0`) fallback in `src/Platform/Linux/IntelRapl.cs` with a `1.5s` firmware-override guard.
+- Direct `powercap` (`intel-rapl:0`) fallback in `src/Platform/Linux/IntelRapl.cs` with a `1.5s` firmware-override guard and mode-aware burst window (`tau`: Silent `8s`, Balanced `10s`, Turbo `28s`).
 - **CPU Freq Cap** (`src/Platform/Linux/CpuFreqCap.cs`) in **Fans + Power -> CPU** (saved per mode & auto-restored on boot/resume):
   - **Low (`2.7 GHz`):** Base clock (`no_turbo=1`), silent & cool
   - **Mid (`3.4 GHz`):** Controlled turbo (`no_turbo=0`, `scaling_max_freq=3400000`)
@@ -31,11 +32,12 @@ Personal, debloated Linux fork of G-Helper tailored specifically for **ASUS TUF 
 
 ### 3. Automatic 0W `D3cold` dGPU Suspend & eBPF Switching (NVIDIA RTD3 Fix)
 - **Software-only live switching (no risky live PCIe hot-unplug):** Uses G-Helper's **eBPF LSM** backend (`gpu_backend=ebpf`) + **Optimized** mode (`gpu_bpf_optimized=1`).
+- **Passive EC `SEN3` GPU Sensor** (`src/Platform/Linux/Asus/LinuxAsusWmi.cs`): Reads `/sys/class/thermal/thermal_zone*` (`SEN3`) in ~0.05 ms with zero NVML subprocess spawns and zero RTD3 interference (reports `0°C` in `D3cold`, tracks `nvidia-smi` within 0–1°C under load).
 - **NVML RTD3 Polling Fix** (`src/Gpu/NVidia/LinuxNvidiaGpuControl.cs`): Fixed `ShouldSkipDgpuPoll()` to stop bypassing the idle pause when `runtime_usage` exists on Ubuntu (`MinPollMs = 15s`, `PollPauseMs = 25s`), so the RTX 2050 drops back to **`suspended` (`D3cold`, `0 W`)** automatically after gaming/CUDA — even with `ghelper` and `nvidia-powerd` running.
 - **Battery (Eco):** Attaches the eBPF filter live (`attached=1`) without rebooting to block background `/dev/nvidia*` wakes.
 - **AC (Standard):** Enables on-demand PRIME render offload while keeping fine-grained RTD3 (`NVreg_DynamicPowerManagement=0x02`) and GTK4 `GSK_RENDERER=ngl` isolation active.
 
-### 4. `PC8` (`~0.86 W`) Idle Power Tuning (`81-fx706-power.rules`)
+### 4. `PC8` (`~0.86 W`) Idle Power & Spike Tuning (`81-fx706-power.rules` + `82-fx706-epp.rules`)
 - Enabling PCI Runtime PM (`power/control=auto` on `ACTION=="add|bind"`) across Ethernet (`2f:00.0`), Wi-Fi (`2e:00.0`), NVMe (`02:00.0`), GNA (`00:08.0`), Telemetry (`00:0a.0`), and Shared SRAM (`00:14.2`) unlocks **Package C6 / C7 / C8** on Tiger Lake-H, dropping clean idle CPU package power from **`7.53 W` (`PC3`) to `0.86 W` (`PC8`)** and cooling idle temps to **`~40–42°C`** at silent fan speeds (`~1322 / 803 RPM`).
 
 ### 5. Battery Charge Limit Unlocked
@@ -63,6 +65,7 @@ System-level configs backed up in this repo for quick recovery after a fresh ins
 
 - `fx706hf-linux/dkms-fx706-fan/` — Custom `fx706_fan` **v2.0** DKMS kernel module source for EC fan control.
 - `fx706hf-linux/power-tuning/81-fx706-power.rules` — `udev` `add|bind` PCI Runtime PM (`auto`) rules unlocking **Package C6/C7/C8 (`~0.86 W`)**.
+- `fx706hf-linux/power-tuning/82-fx706-epp.rules` — `udev` AC/Battery CPU EPP switcher (`balance_power` on AC, `power` on Battery) to eliminate micro-spikes.
 - `fx706hf-linux/power-tuning/80-fx706hf-nvidia-pm.rules` — `udev` runtime PM (`power/control=auto`) rules for RTX 2050 GPU + HDMI audio.
 - `fx706hf-linux/power-tuning/fx706hf-nvidia-rtd3.conf` — NVIDIA RTX 2050 fine-grained RTD3 (`NVreg_DynamicPowerManagement=0x02`) modprobe config.
 - `fx706hf-linux/power-tuning/fx706hf-power.conf` — `tmpfiles.d` rules (non-root RAPL, `no_turbo`, `max_perf_pct`, and `scaling_max_freq` write access).
@@ -104,6 +107,7 @@ sudo cp fx706hf-linux/power-tuning/fx706hf-powersave.conf /etc/modprobe.d/
 sudo cp fx706hf-linux/power-tuning/99-fx706hf-power.conf /etc/sysctl.d/
 sudo cp fx706hf-linux/power-tuning/80-fx706hf-nvidia-pm.rules /etc/udev/rules.d/
 sudo cp fx706hf-linux/power-tuning/81-fx706-power.rules /etc/udev/rules.d/
+sudo cp fx706hf-linux/power-tuning/82-fx706-epp.rules /etc/udev/rules.d/
 sudo cp fx706hf-linux/power-tuning/85-fx706hf-powersave.rules /etc/udev/rules.d/
 sudo cp fx706hf-linux/power-tuning/zram-generator.conf /etc/systemd/
 

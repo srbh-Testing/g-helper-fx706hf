@@ -17,8 +17,8 @@ public static class ManualFanService
     public const string ConfigKey = "fan_manual";
 
     private const int ActiveTickMs = 1000;
-    private const int IdleTickMs = 2000;
-    private const int KeepAliveMs = 2500;
+    private const int IdleTickMs = 3000;
+    private const int KeepAliveMs = 6000;
     private const int HealthIntervalMs = 5000;
     private const int StallPwmThreshold = 80;
     private const int StallTicksLimit = 4;
@@ -345,6 +345,8 @@ public static class ManualFanService
 
         int sleepMs = (uiActive || cpuTemp >= 65 || gpuTemp >= 60 || dirty) ? ActiveTickMs : IdleTickMs;
         _nextPollTick = now + sleepMs - 50;
+        if (_timer != null && (int)_timer.Interval != sleepMs)
+            _timer.Interval = sleepMs;
 
         int hystUp = AppConfig.GetMode("hysteresis_up");
         int hystDown = AppConfig.GetMode("hysteresis_down");
