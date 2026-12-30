@@ -73,11 +73,9 @@ public static class Diagnostics
         AppendInputDevices(sb);
 
         // ROG Ally controller state (only emitted on RC71L/RC72L)
-        AppendAllyState(sb);
 
         // XG Mobile dock state (only emitted when egpu_connected=1 or
         // a USB-HID dock is enumerated)
-        AppendXgmState(sb);
 
         AppendLedSysfs(sb);
 
@@ -1240,105 +1238,7 @@ public static class Diagnostics
         sb.AppendLine();
     }
 
-    /// <summary>
-    /// ROG Ally controller diagnostic block. Only emitted when AppConfig.IsAlly()
-    /// returns true (i.e. board name contains "RC7"). Lists saved controller
-    /// state, binding count, and the LinuxAmdGpuMetrics snapshot used by the
-    /// auto-mode timer.
-    /// </summary>
-    private static void AppendAllyState(StringBuilder sb)
-    {
-        if (!AppConfig.IsAlly())
-            return;
 
-        sb.AppendLine("--- ROG Ally Controller ---");
-
-        // Saved mode (controller_mode, default Auto=0).
-        int rawMode = AppConfig.Get("controller_mode", 0);
-        sb.AppendLine($"  controller_mode    : {rawMode} ({(Ally.ControllerMode)rawMode})");
-        sb.AppendLine($"  controller_disabled: {AppConfig.Is("controller_disabled")}");
-        sb.AppendLine($"  ally_show_tray     : {AppConfig.Is("ally_show_tray")}");
-
-        // Persisted bindings - count non-empty `bind_*` keys (rough proxy for
-        // "user has customized something" without dumping the whole catalog).
-        int bindingCount = 0;
-        foreach (var key in new[]
-        {
-            "m1","m2","a","b","x","y",
-            "du","dd","dl","dr",
-            "lt","rt","lb","rb",
-            "ll","rs","vb","mb",
-        })
-        {
-            if (!string.IsNullOrEmpty(AppConfig.GetString("bind_" + key, "")))
-                bindingCount++;
-            if (!string.IsNullOrEmpty(AppConfig.GetString("bind2_" + key, "")))
-                bindingCount++;
-        }
-        sb.AppendLine($"  custom bindings    : {bindingCount}");
-
-
-        sb.AppendLine();
-    }
-
-    private static void AppendXgmState(StringBuilder sb)
-    {
-        // Skip the entire block when there's no sign of an XG Mobile dock
-        // (no laptop receptacle reporting connected, no USB-HID dock).
-        var connectedPath = Platform.Linux.SysfsHelper.ResolveAttrPath(
-            Platform.Linux.AsusAttributes.EgpuConnected);
-        string? connectedRaw = connectedPath != null
-            ? Platform.Linux.SysfsHelper.ReadAttribute(connectedPath)?.Trim()
-            : null;
-        bool hidPresent = false;
-        string? hidPath = null;
-        try
-        {
-            hidPresent = USB.XGM.IsConnected();
-            hidPath = USB.XGM.GetDevicePath();
-        }
-        catch { }
-
-        if (connectedRaw != "1" && !hidPresent)
-            return;
-
-        sb.AppendLine("--- XG Mobile Dock ---");
-
-        // Sysfs side (laptop receptacle)
-        sb.AppendLine($"  egpu_connected     : {connectedRaw ?? "(n/a)"} (path={connectedPath ?? "(none)"})");
-
-        var enablePath = Platform.Linux.SysfsHelper.ResolveAttrPath(
-            Platform.Linux.AsusAttributes.EgpuEnable);
-        string? enabledRaw = enablePath != null
-            ? Platform.Linux.SysfsHelper.ReadAttribute(enablePath)?.Trim()
-            : null;
-        sb.AppendLine($"  egpu_enable        : {enabledRaw ?? "(n/a)"} (path={enablePath ?? "(none)"})");
-
-        // HID side (dock USB)
-        sb.AppendLine($"  HID dock present   : {hidPresent}");
-        if (hidPresent)
-            sb.AppendLine($"  HID dock path      : {hidPath}");
-
-        // Persisted dock prefs
-        sb.AppendLine($"  xmg_light          : {AppConfig.Get("xmg_light", 1)}");
-        sb.AppendLine($"  xmg_brightness     : {AppConfig.Get("xmg_brightness", 3)}");
-        sb.AppendLine($"  xgm_special (6850M): {AppConfig.Is("xgm_special")}");
-
-        // Per-mode dock fan curves (silent / balanced / turbo). Read the
-        // raw config strings directly so we don't have to mutate the
-        // current performance_mode just to query each variant.
-        for (int mode = 0; mode <= 2; mode++)
-        {
-            string label = mode switch { 1 => "turbo", 2 => "silent", _ => "balanced" };
-            string key = $"fan_xgm_{mode}";
-            string? raw = AppConfig.GetString(key);
-            sb.AppendLine(string.IsNullOrEmpty(raw)
-                ? $"  fan_xgm[{label}]      : (default)"
-                : $"  fan_xgm[{label}]      : {raw}");
-        }
-
-        sb.AppendLine();
-    }
 
     private static void AppendInputDevices(StringBuilder sb)
     {

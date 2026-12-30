@@ -407,32 +407,6 @@ public class ModeControl
             return;
 
         // XG Mobile dock GPU fan (fan index 3) lives on the dock's HID bus,
-        // not the laptop's WMI. Push our per-mode curve when the dock is
-        // present. Dock firmware caps PWM at 72%, so clamp before sending.
-        // SetFan resets the dock first when the curve differs from the active one.
-        try
-        {
-            if (USB.XGM.IsConnected())
-            {
-                byte[] xgm = Helpers.AppConfig.GetFanConfig(3);
-                if (xgm.Length == 16)
-                {
-                    var clamped = new byte[16];
-                    Array.Copy(xgm, clamped, 16);
-                    for (int i = 8; i < 16; i++)
-                    {
-                        if (clamped[i] > 72)
-                            clamped[i] = 72;
-                    }
-                    USB.XGM.SetFan(clamped);
-                    Helpers.Logger.WriteLine($"AutoFans: Applied XGM dock curve for mode {mode}");
-                }
-            }
-        }
-        catch (Exception ex)
-        {
-            Helpers.Logger.WriteLine($"AutoFans: XGM apply failed: {ex.Message}");
-        }
     }
 
     // Saved per-mode watts made safe for the driver: -1 when unset or a
@@ -545,12 +519,6 @@ public class ModeControl
 
         VerifyPptLimits(wmi, pl1, pl2, fppt, apuPlatCeiling > 0 ? apuPlatCeiling : -1);
 
-        if (Helpers.AppConfig.IsAlly())
-        {
-            int total = Helpers.AppConfig.GetMode("limit_total");
-            if (total > 0)
-                Ally.AllyControl.SetTDP(total, $"AutoCpuPower mode {mode}");
-        }
     }
 
     /// <summary>

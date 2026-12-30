@@ -353,12 +353,6 @@ public static class InputDispatcher
                 }
                 break;
 
-            case "ally_toggle_mode":
-                App.Ally?.ToggleModeHotkey();
-                Avalonia.Threading.Dispatcher.UIThread.Post(() =>
-                    App.MainWindowInstance?.RefreshAllyPanel());
-                break;
-
             case "touchpad":
                 bool? tpOn = LinuxSystemIntegration.IsTouchpadEnabled();
                 if (tpOn.HasValue)

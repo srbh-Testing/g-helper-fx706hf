@@ -42,7 +42,6 @@ public class App : Application
     // ROG Ally controller helper (HID bindings + auto-mode timer + TDP).
     // Initialised on every model - internally short-circuits when
     // AppConfig.IsAlly() is false, so it's safe to query unconditionally.
-    public static Ally.AllyControl? Ally { get; private set; }
 
     public static MainWindow? MainWindowInstance { get; set; }
     public static TrayIcon? TrayIconInstance { get; set; }
@@ -269,11 +268,6 @@ public class App : Application
             var auraApply = Task.Run(() =>
             {
                 MainWindow.InitAuraHardware();
-                // XG Mobile docks only attach to ASUS laptops; skip the USB
-                // probe elsewhere. AURA still probes on Generic so external
-                // ASUS RGB keyboards keep working.
-                if (AppConfig.IsAsusDevice())
-                    USB.XGM.InitHardware();
                 Avalonia.Threading.Dispatcher.UIThread.Post(() => MainWindowInstance?.RefreshKeyboard());
             });
             Task.WhenAll(modeApply, screenApply, auraApply).ContinueWith(_ => StartupApplied.Set());
@@ -525,8 +519,6 @@ public class App : Application
         // Create Ally controller helper. Constructor sets up the 300ms auto-
         // mode timer when on RC71L/RC72L; on every other model the .ctor is
         // a no-op so this is cheap and safe to call unconditionally.
-        Ally = new Ally.AllyControl();
-        Ally.Init();
 
         // AnimeMatrix / Slash LED controller. No-op when no device is present.
         AnimeMatrix = new AnimeMatrix.AniMatrixControl();
@@ -918,21 +910,6 @@ public class App : Application
         settings.Click += (_, _) => ToggleMainWindow();
         menu.Add(settings);
 
-        // ROG Ally - surface the controller-mode toggle directly in the tray
-        // menu so handheld users don't have to open the main window for it.
-        // Only visible on RC71L/RC72L.
-        if (AppConfig.IsAlly())
-        {
-            var allyToggle = new NativeMenuItem(Labels.Get("action_ally_toggle_mode"));
-            allyToggle.Click += (_, _) =>
-            {
-                Ally?.ToggleModeHotkey();
-                Avalonia.Threading.Dispatcher.UIThread.Post(() =>
-                    MainWindowInstance?.RefreshAllyPanel());
-            };
-            menu.Add(allyToggle);
-        }
-
         menu.Add(new NativeMenuItemSeparator());
 
         string BuildBwIconHeader() =>
@@ -1252,10 +1229,6 @@ public class App : Application
             Logger.WriteLine("ApplyConfiguredBrightness failed", ex);
         }
 
-        try
-        { USB.XGM.InitLight(); }
-        catch (Exception ex) { Logger.WriteLine($"XGM.InitLight on power change failed: {ex.Message}"); }
-
         // Blocking systemctl call - keep it off the caller's thread.
         Task.Run(() =>
         {
@@ -1349,10 +1322,6 @@ public class App : Application
             { USB.Aura.ApplyConfiguredBrightness("Resume"); USB.KeyboardIdleService.OnResumed(); }
             catch { }
 
-            // The XG Mobile dock expects the handshake again after sleep.
-            if (AppConfig.IsAsusDevice())
-                Task.Run(() => USB.XGM.Init());
-
             // Z13: send all of the keyboard and lightbar lighting again.
             if (AppConfig.IsZ13())
                 USB.Aura.Reapply("Resume");
@@ -1421,9 +1390,6 @@ public class App : Application
         try
         { ReapplyMousePeripheralState(); }
         catch (Exception ex) { Logger.WriteLine("Mouse re-apply on monitor wake failed", ex); }
-
-        if (AppConfig.IsAsusDevice())
-            Task.Run(() => USB.XGM.Init());
 
         // Re-light keyboard on wake too, in case the DE didn't restore it.
         if (Helpers.AppConfig.Is("kb_keep_on"))

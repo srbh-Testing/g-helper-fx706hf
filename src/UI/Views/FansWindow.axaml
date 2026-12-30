@@ -482,12 +482,6 @@
                                          LineColor="#44DD44"
                                          IsVisible="False" />
 
-                <controls:FanCurveChart x:Name="chartXGM"
-                                         Grid.Row="3"
-                                         Margin="0,5,0,0"
-                                         FanLabel="XG Mobile Fan"
-                                         LineColor="#FFA500"
-                                         IsVisible="False" />
             </Grid>
 
             <!-- MANUAL FAN SPEED (Lenovo lenovo_wmi_other hwmon, kernel 7.0+) -->

@@ -172,7 +172,6 @@ public partial class ExtraWindow : Window
         InitApuMem();
 
         // XG Mobile dock controls. Visible only when a real dock is on the bus.
-        InitXgmPanel();
         InitNvidiaPowerdBattery();
         InitRenderModeCombo();
         // NixOS updates through nixos-rebuild, which installs the latest release.
@@ -3192,35 +3191,6 @@ public partial class ExtraWindow : Window
     // in but never enabled), and this UI is purely about controlling the
     // dock's own LED ring through report 0x5E.
 
-    private bool _suppressXgm;
-
-    private void InitXgmPanel()
-    {
-        bool present = USB.XGM.IsLightAvailable();
-        panelXGM.IsVisible = present || Helpers.AppConfig.Is("show_xgm_dev");
-        if (!present)
-            return;
-
-        // Brightness and mode are HID-only. On a dock reachable solely through
-        // the kernel LED class the slider would silently do nothing.
-        panelXgmBrightness.IsVisible = USB.XGM.IsConnected();
-
-        bool light = Helpers.AppConfig.Get("xmg_light", 1) == 1;
-        int brightness = Helpers.AppConfig.Get("xmg_brightness", 3);
-        if (brightness < 0)
-            brightness = 0;
-        if (brightness > 3)
-            brightness = 3;
-
-        _suppressXgm = true;
-        try
-        {
-            checkXGMLights.IsChecked = light;
-            sliderXgmBrightness.Value = brightness;
-            labelXgmBrightness.Text = brightness.ToString();
-        }
-        finally { _suppressXgm = false; }
-    }
 
     // nvidia-powerd on battery. Hidden entirely when the unit is not installed,
     // so machines without the NVIDIA stack do not see a dead toggle.
@@ -3254,35 +3224,5 @@ public partial class ExtraWindow : Window
             App.Power?.IsOnAcPower() ?? true));
     }
 
-    private void CheckXGMLights_Changed(object? sender, RoutedEventArgs e)
-    {
-        if (_suppressXgm)
-            return;
 
-        bool on = checkXGMLights.IsChecked == true;
-        Helpers.AppConfig.Set("xmg_light", on ? 1 : 0);
-
-        try
-        { USB.XGM.Light(on); }
-        catch (Exception ex) { Helpers.Logger.WriteLine($"XGM.Light: {ex.Message}"); }
-    }
-
-    private void SliderXgmBrightness_ValueChanged(object? sender,
-        Avalonia.Controls.Primitives.RangeBaseValueChangedEventArgs e)
-    {
-        int level = (int)Math.Round(e.NewValue);
-        if (level < 0)
-            level = 0;
-        if (level > 3)
-            level = 3;
-        labelXgmBrightness.Text = level.ToString();
-
-        if (_suppressXgm)
-            return;
-
-        Helpers.AppConfig.Set("xmg_brightness", level);
-        try
-        { USB.XGM.LightBrightness((byte)level); }
-        catch (Exception ex) { Helpers.Logger.WriteLine($"XGM.LightBrightness: {ex.Message}"); }
-    }
 }

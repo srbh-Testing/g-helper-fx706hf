@@ -731,34 +731,6 @@
                          (VID 0x0B05 + dock PID, see USB/XGM.cs). The toggle and slider
                          control the dock's front-panel LED ring via HID feature report
                          0x5E. State persists in xmg_light / xmg_brightness. -->
-                    <Border x:Name="panelXGM" Classes="panel" IsVisible="False">
-                        <StackPanel>
-                            <Border Classes="panel-header" Margin="0,0,0,8">
-                                <TextBlock x:Name="labelXgmHeader" Classes="header" Text="{i18n:Label xgm_extra_header}" />
-                            </Border>
-                            <CheckBox x:Name="checkXGMLights" Content="{i18n:Label xgm_extra_lights_label}"
-                                      Margin="0,4"
-                                      IsCheckedChanged="CheckXGMLights_Changed" />
-                            <Grid x:Name="panelXgmBrightness" ColumnDefinitions="120,*,40" Margin="0,4">
-                                <TextBlock Grid.Column="0" x:Name="labelXgmBrightnessLabel"
-                                           Text="{i18n:Label xgm_extra_brightness_label}" Classes="label-dim"
-                                           VerticalAlignment="Center" />
-                                <Slider Grid.Column="1" x:Name="sliderXgmBrightness"
-                                        Minimum="0" Maximum="3" Value="3"
-                                        TickFrequency="1" IsSnapToTickEnabled="True"
-                                        ValueChanged="SliderXgmBrightness_ValueChanged" />
-                                <TextBlock Grid.Column="2" x:Name="labelXgmBrightness"
-                                           Classes="value" Text="3"
-                                           HorizontalAlignment="Center"
-                                           VerticalAlignment="Center" />
-                            </Grid>
-                            <!-- Boot parameter hint. Selectable so it can be copied. -->
-                            <SelectableTextBlock x:Name="labelXgmPciePmHint"
-                                                 Classes="label-dim" FontSize="10"
-                                                 TextWrapping="Wrap" TextTrimming="None"
-                                                 Text="{i18n:Label xgm_pcie_pm_hint}" Margin="0,8,0,0" />
-                        </StackPanel>
-                    </Border>
                 </StackPanel>
 
                 <!-- DISPLAY -->
