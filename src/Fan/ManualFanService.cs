@@ -340,10 +340,11 @@ public static class ManualFanService
 
         int cpuTemp = wmi.DeviceGet(TempCpuDevId);
         int gpuTemp = wmi.DeviceGet(TempGpuDevId);
+        int boardTemp = wmi.GetBoardTemp();
         bool dirty = _dirty;
         _dirty = false;
 
-        int sleepMs = (uiActive || cpuTemp >= 65 || gpuTemp >= 60 || dirty) ? ActiveTickMs : IdleTickMs;
+        int sleepMs = (uiActive || cpuTemp >= 65 || gpuTemp >= 60 || boardTemp >= ManualFanPolicy.BoardWarmC || dirty) ? ActiveTickMs : IdleTickMs;
         _nextPollTick = now + sleepMs - 50;
         if (_timer != null && (int)_timer.Interval != sleepMs)
             _timer.Interval = sleepMs;
@@ -356,7 +357,7 @@ public static class ManualFanService
             AppConfig.Get("fan_avg", -1),
             hystUp > 0 ? hystUp : 3,
             hystDown > 0 ? hystDown : 3);
-        var step = _policy.Next(cpuTemp, gpuTemp, _fans, blend, Curve);
+        var step = _policy.Next(cpuTemp, gpuTemp, _fans, blend, Curve, boardTemp);
 
         if (step.GiveBack && step.Failsafe)
         {

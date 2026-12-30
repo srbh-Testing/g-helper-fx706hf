@@ -62,6 +62,7 @@ public static class TraySystemMonitor
     // CPU/GPU transients within ~1-2 ticks. Matches MainWindow's perceived
     // freshness without doubling the sysfs read load when both are active.
     private static readonly TimeSpan RefreshInterval = TimeSpan.FromSeconds(3);
+    private static readonly TimeSpan IdleRefreshInterval = TimeSpan.FromSeconds(15);
 
     // Plasma sorts tray icons by title: shared prefix keeps ours adjacent, "Linux" puts main last (#227).
     private const string TitlePrefix = "G-Helper ";
@@ -125,7 +126,7 @@ public static class TraySystemMonitor
         Tick();
 
         _timer?.Stop();
-        _timer = new DispatcherTimer { Interval = RefreshInterval };
+        _timer = new DispatcherTimer { Interval = CurrentRefreshInterval() };
         _timer.Tick += (_, _) => Tick();
         _timer.Start();
     }
@@ -173,12 +174,25 @@ public static class TraySystemMonitor
     /// to match, then forces a refresh tick so the user sees the change
     /// instantly. Persists nothing - caller writes the config key.
     /// </summary>
+    private static TimeSpan CurrentRefreshInterval()
+        => (_cpuTray != null || _gpuTray != null || _dgpuTray != null) ? RefreshInterval : IdleRefreshInterval;
+
+    private static void UpdateTimerInterval()
+    {
+        if (_timer == null)
+            return;
+        var want = CurrentRefreshInterval();
+        if (_timer.Interval != want)
+            _timer.Interval = want;
+    }
+
     public static void SetCpuIconEnabled(bool enabled)
     {
         if (enabled)
             EnsureCpuTray();
         else
             ReleaseCpuTray();
+        UpdateTimerInterval();
         Tick();
     }
 
@@ -193,6 +207,7 @@ public static class TraySystemMonitor
             EnsureGpuTray();
         else
             ReleaseGpuTray();
+        UpdateTimerInterval();
         Tick();
     }
 
@@ -203,6 +218,7 @@ public static class TraySystemMonitor
             EnsureDgpuTray();
         else
             ReleaseDgpuTray();
+        UpdateTimerInterval();
         Tick();
     }
 
@@ -281,8 +297,10 @@ public static class TraySystemMonitor
         {
             UpdateGpuIcon(gpuTemp);
             // Mirror of CPU tooltip - see above.
-            _gpuTray.ToolTipText = TitlePrefix +
-                Labels.Format("tray_tooltip_gpu", gpuTemp > 0 ? TempHelper.FormatTemp(gpuTemp) : "--");
+            string gpuText = gpuTemp > 0
+                ? TempHelper.FormatTemp(gpuTemp)
+                : (Gpu.NVidia.LinuxNvidiaGpuControl.IsDgpuSuspended() ? "Sleep (0W)" : "--");
+            _gpuTray.ToolTipText = TitlePrefix + Labels.Format("tray_tooltip_gpu", gpuText);
         }
 
         // Surface 4: dGPU status dot (if active). Reading runtime_status never
@@ -312,6 +330,11 @@ public static class TraySystemMonitor
         if (gpuTemp > 0)
         {
             string line2 = Labels.Format("tray_tooltip_gpu", TempHelper.FormatTemp(gpuTemp));
+            return line1 + "\n" + line2;
+        }
+        if (Gpu.NVidia.LinuxNvidiaGpuControl.IsDgpuSuspended())
+        {
+            string line2 = Labels.Format("tray_tooltip_gpu", "Sleep (0W)");
             return line1 + "\n" + line2;
         }
         return line1;

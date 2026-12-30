@@ -32,6 +32,7 @@ public class LinuxAsusWmi : IHardwareControl
     private string? _asusBaseHwmonDir;     // Base ASUS hwmon (temps, etc.)
     private string? _cpuTempHwmonDir;      // CPU temperature hwmon (coretemp/k10temp)
     private string? _ecGpuThermalTempPath; // Passive BIOS/EC GPU thermal zone (FX706HF SEN3)
+    private string? _ecBoardThermalTempPath; // Passive BIOS/EC board/VRM thermal zone (FX706HF SEN2)
     private string? _batteryDir;
     private volatile bool _eventListening;
     private readonly List<FileStream> _eventStreams = new();  // Track open evdev streams for Dispose()
@@ -78,6 +79,7 @@ public class LinuxAsusWmi : IHardwareControl
         _cpuTempHwmonDir = SysfsHelper.FindHwmonByName("coretemp")   // Intel
                         ?? SysfsHelper.FindHwmonByName("k10temp");    // AMD
         _ecGpuThermalTempPath = FindThermalZoneTempPath("SEN3");
+        _ecBoardThermalTempPath = FindThermalZoneTempPath("SEN2");
 
         _batteryDir = SysfsHelper.FindBattery();
 
@@ -110,6 +112,8 @@ public class LinuxAsusWmi : IHardwareControl
             Helpers.Logger.WriteLine($"CPU temp hwmon: {_cpuTempHwmonDir}");
         if (_ecGpuThermalTempPath != null)
             Helpers.Logger.WriteLine($"EC GPU thermal zone (SEN3): {_ecGpuThermalTempPath}");
+        if (_ecBoardThermalTempPath != null)
+            Helpers.Logger.WriteLine($"EC board/VRM thermal zone (SEN2): {_ecBoardThermalTempPath}");
 
         if (_batteryDir != null)
             Helpers.Logger.WriteLine($"Battery found: {_batteryDir}");
@@ -1278,6 +1282,15 @@ public class LinuxAsusWmi : IHardwareControl
         }
         catch { }
         return null;
+    }
+
+    /// <summary>Passive BIOS/EC board/heatpipe/VRM temp (FX706HF SEN2). Returns -1 if unavailable.</summary>
+    public int GetBoardTemp()
+    {
+        if (_ecBoardThermalTempPath == null)
+            return -1;
+        int temp = SysfsHelper.ReadInt(_ecBoardThermalTempPath, -1) / 1000;
+        return temp > 0 && temp < 125 ? temp : -1;
     }
 
     private int GetGpuTemp()

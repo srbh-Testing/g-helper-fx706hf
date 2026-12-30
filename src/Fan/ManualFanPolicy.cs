@@ -28,6 +28,10 @@ public sealed class ManualFanPolicy
     public const int OverheatOn = CpuFailsafeC;
     public const int OverheatOff = CpuRecoverC;
     public const int MinSpinPwm255 = 0x14; // 20/255 (~7.8%)
+    public const int BoardWarmC = 64;      // SEN2 VRM/heatpipe gentle floor
+    public const int BoardHotC = 72;       // SEN2 VRM/heatpipe high floor
+    public const int BoardWarmPwm = 0x58;  // 88/255 (~35%)
+    public const int BoardHotPwm = 0x90;   // 144/255 (~56%)
 
     private const int MaxTempFailures = 3;
     private static readonly double[] HystAlpha = [1.0, 0.50, 0.25, 0.14, 0.08];
@@ -46,7 +50,7 @@ public sealed class ManualFanPolicy
         _smoothGpu = gpu > 0 ? gpu : (cpu > 0 ? cpu : -1);
     }
 
-    public FanStep Next(int cpu, int gpu, int fans, FanBlend blend, Func<int, byte[]> curve)
+    public FanStep Next(int cpu, int gpu, int fans, FanBlend blend, Func<int, byte[]> curve, int boardTemp = -1)
     {
         if (cpu <= 0 || cpu > 115)
         {
@@ -106,6 +110,7 @@ public sealed class ManualFanPolicy
             cpuSrc = gpuSrc = ManualFanMath.ApplyAvg(_smoothCpu, _smoothGpu, blend.Avg);
 
         int fanShift = Math.Clamp(blend.Shift, 0, 100);
+        int boardFloor = BoardFloorPwm(boardTemp);
         var duty255 = new int[fans];
         for (int fan = 0; fan < fans; fan++)
         {
@@ -113,10 +118,18 @@ public sealed class ManualFanPolicy
             double src = fan == 1 ? gpuSrc : cpuSrc;
             int rawTemp = fan == 1 ? effGpuTemp : cpu;
             double rawPct = InterpolateCurve(fanCurve, src);
-            duty255[fan] = CurveToDuty255(rawPct, rawTemp, fanShift);
+            int duty = CurveToDuty255(rawPct, rawTemp, fanShift);
+            duty255[fan] = boardFloor > 0 ? Math.Max(duty, boardFloor) : duty;
         }
 
         return new(duty255, false, false, null);
+    }
+
+    public static int BoardFloorPwm(int boardTemp)
+    {
+        if (boardTemp < BoardWarmC || boardTemp > 115)
+            return 0;
+        return boardTemp >= BoardHotC ? BoardHotPwm : BoardWarmPwm;
     }
 
     public static int CurveToDuty255(double rawPct, int rawTemp, int fanShift)

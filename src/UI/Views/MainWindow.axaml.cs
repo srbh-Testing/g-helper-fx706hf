@@ -418,12 +418,15 @@ public partial class MainWindow : Window
             labelCPUFan.Text = Labels.Format("cpu_fan_info", cpuTempStr, cpuFanStr);
 
             // GPU fan info - compact for right-aligned display
-            string gpuTempStr = gpuTemp > 0 ? Helpers.TempHelper.FormatTemp(gpuTemp) : "";
-
-            // GPU load: only show when dGPU is active (not in Eco mode)
-            string gpuLoadStr = "";
             bool isEcoMode = wmi.GetGpuEco();
-            if (!isEcoMode && App.GpuControl?.IsAvailable() == true)
+            bool isDgpuSleeping = !isEcoMode && gpuTemp <= 0 && Gpu.NVidia.LinuxNvidiaGpuControl.IsDgpuSuspended();
+            string gpuTempStr = gpuTemp > 0
+                ? Helpers.TempHelper.FormatTemp(gpuTemp)
+                : (isDgpuSleeping ? "Sleep (0W)" : "");
+
+            // GPU load: only show when dGPU is active (not in Eco mode or D3cold sleep)
+            string gpuLoadStr = "";
+            if (!isEcoMode && !isDgpuSleeping && App.GpuControl?.IsAvailable() == true)
             {
                 try
                 {
