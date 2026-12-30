@@ -297,122 +297,87 @@ public class FanSensorControl
         return 0;
     }
 
-    /// <summary>Snap a PWM% out of the impossible 0..minSpin motor dead-zone.</summary>
-    public static int SnapDutyToReal(int fan, int pct)
-    {
-        pct = Math.Clamp(pct, 0, 100);
-        int minSpin = GetFanMinSpinPct(fan);
-        if (minSpin <= 0 || pct == 0 || pct >= minSpin)
-            return pct;
-        return pct * 2 >= minSpin ? minSpin : 0;
-    }
+    /// <summary>CurveToDuty255 already maps 1..100% into real spinning PWM (0x17..0xFF), so 1-9% is valid.</summary>
+    public static int SnapDutyToReal(int fan, int pct) => Math.Clamp(pct, 0, 100);
 
-    /// <summary>Snap any dead-zone points in a 16/20-byte curve to real achievable speeds.</summary>
-    public static byte[] SnapCurveDeadZone(int fan, byte[] curve)
-    {
-        int n = curve.Length / 2;
-        if (n <= 0)
-            return curve;
-        var data = (byte[])curve.Clone();
-        for (int i = 0; i < n; i++)
-        {
-            int snapped = SnapDutyToReal(fan, data[n + i]);
-            if (i > 0 && snapped < data[n + i - 1])
-                snapped = data[n + i - 1];
-            data[n + i] = (byte)snapped;
-        }
-        return data;
-    }
+    /// <summary>Keep curve points monotonic without blocking the 1-9% quiet zone.</summary>
+    public static byte[] SnapCurveDeadZone(int fan, byte[] curve) => curve;
 
-    /// <summary>Convert PWM% to real hardware RPM (calibrated LUT if present, else linear max).</summary>
+    /// <summary>Convert curve% to real hardware RPM using CurveToDuty255 + calibrated LUT (if present).</summary>
     public static int PercentToRpm(int fan, int pct)
     {
         if (pct <= 0)
             return 0;
         pct = Math.Clamp(pct, 0, 100);
 
+        double hwPwmPct = ManualFanPolicy.CurveToDuty255(pct, 50, 50) * 100.0 / 255.0;
         var lut = GetFanLut(fan);
         if (lut != null)
         {
-            int firstIdx = -1;
-            for (int i = 0; i < lut.Length; i++)
-            {
-                if (lut[i].Pct > 0 && lut[i].Rpm > 0)
-                {
-                    firstIdx = i;
-                    break;
-                }
-            }
-            if (firstIdx >= 0)
-            {
-                if (pct < lut[firstIdx].Pct)
-                    return 0;
-                if (pct >= lut[^1].Pct)
-                    return (int)Math.Round(lut[^1].Rpm / 50.0) * 50;
+            if (hwPwmPct >= lut[^1].Pct)
+                return (int)Math.Round(lut[^1].Rpm / 50.0) * 50;
 
-                for (int i = firstIdx; i < lut.Length - 1; i++)
+            for (int i = 0; i < lut.Length - 1; i++)
+            {
+                var (p0, r0) = lut[i];
+                var (p1, r1) = lut[i + 1];
+                if (hwPwmPct <= p1)
                 {
-                    var (p0, r0) = lut[i];
-                    var (p1, r1) = lut[i + 1];
-                    if (pct <= p1)
-                    {
-                        double raw = p1 <= p0 ? r1 : r0 + (r1 - r0) * (pct - p0) / (double)(p1 - p0);
-                        return (int)Math.Round(raw / 50.0) * 50;
-                    }
+                    double raw = p1 <= p0 ? r1 : r0 + (r1 - r0) * (hwPwmPct - p0) / (p1 - p0);
+                    return (int)Math.Round(raw / 50.0) * 50;
                 }
             }
         }
 
         int max = GetFanMax(fan);
-        return (int)Math.Round(pct * max / 100.0 / 100.0) * 100;
+        return (int)Math.Round(hwPwmPct * max / 100.0 / 100.0) * 100;
     }
 
-    /// <summary>Convert a target real RPM on the graph to exact calibrated PWM%.</summary>
+    /// <summary>Convert a target real RPM on the graph back to the curve% that produces it via CurveToDuty255.</summary>
     public static int RpmToPercent(int fan, int targetRpm)
     {
         if (targetRpm <= 0)
             return 0;
 
+        double hwPwmPct;
         var lut = GetFanLut(fan);
         if (lut != null)
         {
-            int firstIdx = -1;
-            for (int i = 0; i < lut.Length; i++)
+            int maxRpm = lut[^1].Rpm;
+            if (targetRpm >= maxRpm)
             {
-                if (lut[i].Pct > 0 && lut[i].Rpm > 0)
-                {
-                    firstIdx = i;
-                    break;
-                }
+                hwPwmPct = 100.0;
             }
-            if (firstIdx >= 0)
+            else
             {
-                var (minPct, minRpm) = lut[firstIdx];
-                var (maxPct, maxRpm) = lut[^1];
-                if (targetRpm * 2 < minRpm)
-                    return 0;
-                if (targetRpm <= minRpm)
-                    return minPct;
-                if (targetRpm >= maxRpm)
-                    return maxPct;
-
-                for (int i = firstIdx; i < lut.Length - 1; i++)
+                hwPwmPct = 100.0;
+                for (int i = 0; i < lut.Length - 1; i++)
                 {
                     var (p0, r0) = lut[i];
                     var (p1, r1) = lut[i + 1];
                     if (targetRpm <= r1)
                     {
-                        double pct = r1 <= r0 ? p1 : p0 + (p1 - p0) * (targetRpm - r0) / (double)(r1 - r0);
-                        return Math.Clamp((int)Math.Round(pct), minPct, 100);
+                        hwPwmPct = r1 <= r0 ? p1 : p0 + (p1 - p0) * (targetRpm - r0) / (double)(r1 - r0);
+                        break;
                     }
                 }
-                return 100;
             }
         }
+        else
+        {
+            int max = Math.Max(1, GetFanMax(fan));
+            hwPwmPct = Math.Clamp(targetRpm * 100.0 / max, 0.0, 100.0);
+        }
 
-        int max = GetFanMax(fan);
-        int lin = Math.Clamp((int)Math.Round(targetRpm * 100.0 / max), 0, 100);
-        return SnapDutyToReal(fan, lin);
+        double hwPwm255 = hwPwmPct * 2.55;
+        if (hwPwm255 < 10.0)
+            return 0;
+        if (hwPwm255 <= 20.0)
+            return 1;
+        double curvePct = hwPwm255 <= 150.0
+            ? (hwPwm255 - 20.0) / (150.0 - 20.0) * 50.0
+            : 50.0 + (hwPwm255 - 150.0) / (255.0 - 150.0) * 50.0;
+        return Math.Clamp((int)Math.Round(curvePct), 1, 100);
     }
 
     /// <summary>

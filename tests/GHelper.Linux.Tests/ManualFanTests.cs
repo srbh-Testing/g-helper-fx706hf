@@ -101,45 +101,70 @@ public static class ManualFanTests
         Console.WriteLine();
         Console.WriteLine("--- ManualFanPolicy ---");
 
-        var own = new FanBlend(1, 0, -1);
+        var neutral = new FanBlend(1, 50, -1, RampUp: 3, RampDown: 3);
 
-        Harness.Scenario("Policy_FanFollowsOwnSensor", _ =>
+        Harness.Scenario("Policy_FanFollowsOwnSensorRaw255", _ =>
         {
-            var step = new ManualFanPolicy().Next(45, 50, 2, own, _ => Curve());
-            Harness.AssertEqual("30,40", string.Join(",", step.Duty!), "cpu 45C, gpu 50C");
+            // 45C->30% (baseDuty 98), 50C->40% (baseDuty 124), shift=50 -> trim 0
+            var step = new ManualFanPolicy().Next(45, 50, 2, neutral, _ => Curve());
+            Harness.AssertEqual("98,124", string.Join(",", step.Duty!), "cpu 45C, gpu 50C");
         });
 
         Harness.Scenario("Policy_GpuAsleep_GpuFanFollowsCpu", _ =>
         {
-            var step = new ManualFanPolicy().Next(45, 0, 2, own, _ => Curve());
-            Harness.AssertEqual("30,30", string.Join(",", step.Duty!), "gpu temp 0");
+            var step = new ManualFanPolicy().Next(45, 0, 2, neutral, _ => Curve());
+            Harness.AssertEqual("98,98", string.Join(",", step.Duty!), "gpu temp 0");
         });
 
-        Harness.Scenario("Policy_RollingWindow", _ =>
+        Harness.Scenario("Policy_HysteresisEma_MediumAlpha", _ =>
         {
             var p = new ManualFanPolicy();
-            p.Next(40, 0, 1, new FanBlend(2, 0, -1), _ => Curve());
-            var step = p.Next(50, 0, 1, new FanBlend(2, 0, -1), _ => Curve());
-            Harness.AssertEqual(30, step.Duty![0], "avg of 40C and 50C = 45C");
+            // 40C->20%->72, then 50C with alpha=0.25 -> 42.5C->25%->85
+            Harness.AssertEqual(72, p.Next(40, 0, 1, neutral, _ => Curve()).Duty![0], "seed 40C");
+            Harness.AssertEqual(85, p.Next(50, 0, 1, neutral, _ => Curve()).Duty![0], "ema 42.5C");
         });
 
-        Harness.Scenario("Policy_OverheatFullUntilBothUnder90", _ =>
+        Harness.Scenario("Policy_FanShift_IsPwmTrim", _ =>
+        {
+            Harness.AssertEqual(73, new ManualFanPolicy().Next(45, 50, 1, new FanBlend(1, 0, -1), _ => Curve()).Duty![0], "shift 0 -> -25");
+            Harness.AssertEqual(98, new ManualFanPolicy().Next(45, 50, 1, neutral, _ => Curve()).Duty![0], "shift 50 -> 0");
+            Harness.AssertEqual(123, new ManualFanPolicy().Next(45, 50, 1, new FanBlend(1, 100, -1), _ => Curve()).Duty![0], "shift 100 -> +25");
+        });
+
+        Harness.Scenario("Policy_PiecewiseFloor_AndThermalFloors", _ =>
+        {
+            Harness.AssertEqual(0, ManualFanPolicy.CurveToDuty255(0, 30, 50), "0 stays off");
+            Harness.AssertEqual(0, ManualFanPolicy.CurveToDuty255(0.05, 30, 50), "0.05 stays off");
+            Harness.AssertEqual(23, ManualFanPolicy.CurveToDuty255(1.0, 32, 50), "1% -> 23");
+            Harness.AssertEqual(0x14, ManualFanPolicy.CurveToDuty255(1.0, 32, 0), "floor 0x14");
+            Harness.AssertEqual(150, ManualFanPolicy.CurveToDuty255(50.0, 50, 50), "50% -> 150");
+            Harness.AssertEqual(255, ManualFanPolicy.CurveToDuty255(100.0, 70, 50), "100% -> 255");
+            Harness.AssertEqual(0x80, ManualFanPolicy.CurveToDuty255(40.0, 75, 50), "75C floor 0x80");
+            Harness.AssertEqual(0xBF, ManualFanPolicy.CurveToDuty255(40.0, 82, 50), "82C floor 0xBF");
+            Harness.AssertEqual(204, ManualFanPolicy.CurveToDuty255(80.0, 82, 50), "82C above floor");
+        });
+
+        Harness.Scenario("Policy_FailsafeBiosAuto_AndRecovery", _ =>
         {
             var p = new ManualFanPolicy();
-            Harness.AssertEqual(100, p.Next(95, 50, 1, own, _ => Curve()).Duty![0], "95C on");
-            Harness.AssertEqual(100, p.Next(60, 92, 1, own, _ => Curve()).Duty![0], "gpu 92C holds");
-            Harness.AssertEqual(20, p.Next(40, 89, 1, own, _ => Curve()).Duty![0], "both under 90C");
-            Harness.Assert(!p.Overheat, "latch off");
+            var hot = p.Next(88, 50, 1, neutral, _ => Curve());
+            Harness.Assert(hot.GiveBack && hot.Failsafe && hot.Duty == null && p.Overheat, "CPU 88C failsafe");
+            Harness.Assert(p.Next(81, 50, 1, neutral, _ => Curve()).Failsafe, "CPU 81C holds");
+            Harness.Assert(p.Next(80, 76, 1, neutral, _ => Curve()).Failsafe, "GPU 76C holds");
+            var rec = p.Next(80, 75, 1, neutral, _ => Curve());
+            Harness.Assert(!rec.Failsafe && rec.Duty != null && !p.Overheat, "recovers at 80/75");
+            var ghot = p.Next(60, 83, 1, neutral, _ => Curve());
+            Harness.Assert(ghot.GiveBack && ghot.Failsafe, "GPU 83C failsafe");
         });
 
         Harness.Scenario("Policy_CpuTempLost_GiveBackOnThird", _ =>
         {
             var p = new ManualFanPolicy();
-            var s1 = p.Next(0, 50, 1, own, _ => Curve());
-            var s2 = p.Next(-1, 50, 1, own, _ => Curve());
-            var s3 = p.Next(0, 50, 1, own, _ => Curve());
+            var s1 = p.Next(0, 50, 1, neutral, _ => Curve());
+            var s2 = p.Next(-1, 50, 1, neutral, _ => Curve());
+            var s3 = p.Next(120, 50, 1, neutral, _ => Curve());
             Harness.Assert(s1.Duty == null && !s1.GiveBack && !s2.GiveBack, "two misses hold");
-            Harness.Assert(s3.GiveBack, "third miss gives back");
+            Harness.Assert(s3.GiveBack && s3.Failsafe, "third miss gives back");
         });
 
         Harness.Scenario("FanCurve_MoveThroughFlatSection_PushesOnlyCrossedPoints", _ =>
@@ -201,6 +226,10 @@ public static class ManualFanTests
         Harness.Scenario("Probe_TachMismatchRejected", _ =>
             Harness.AssertEqual<string?>("tach ec=3100 hwmon=5000",
                 EcProbe.Parse("probe ok lpc 18 2 3100 2900").Reject(5000), "foreign EC"));
+
+        Harness.Scenario("Probe_Fx706AcceptsLaggingHwmonTach", _ =>
+            Harness.AssertEqual<string?>(null,
+                EcProbe.Parse("probe ok fx706 5 2 156 156").Reject(700), "dedicated fx706 link"));
 
         Harness.Scenario("Probe_NoReason", _ =>
             Harness.AssertEqual<string?>("odm", EcProbe.Parse("probe no odm").Reject(3000), "reason"));

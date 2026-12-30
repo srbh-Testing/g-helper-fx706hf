@@ -16,7 +16,12 @@ public static class ManualFanService
 {
     public const string ConfigKey = "fan_manual";
 
-    private const int TickMs = 1000;
+    private const int ActiveTickMs = 1000;
+    private const int IdleTickMs = 2000;
+    private const int KeepAliveMs = 2500;
+    private const int HealthIntervalMs = 5000;
+    private const int StallPwmThreshold = 80;
+    private const int StallTicksLimit = 4;
     private const int MaxHelperErrors = 5;
     private const int TempCpuDevId = 0x00120094;
     private const int TempGpuDevId = 0x00120097;
@@ -30,11 +35,28 @@ public static class ManualFanService
     private static int _openFailures;
     private static int _recoveryAttempts;
     private static int _healthyTicks;
+    private static bool _failsafeWaiting;
+    private static bool _fanStallTripped;
+    private static bool _manualActive;
+    private static volatile bool _dirty;
+    private static long _nextPollTick;
+    private static long _lastWriteTick;
+    private static long _lastHealthTick;
+    private static int[]? _lastWritten;
+    private static int[]? _stallTicks;
+    private static string _lastUiText = "";
     private static CancellationTokenSource? _recoveryCts;
+    private static CancellationTokenSource? _failsafeCts;
     private static EcFanChannel? _channel;
     private static ManualFanPolicy _policy = new();
     private static int _fans;
     private static int _errors;
+
+    public static void NotifySettingsChanged()
+    {
+        _dirty = true;
+        _nextPollTick = 0;
+    }
 
     public static bool Enabled => AppConfig.Is(ConfigKey);
     public static bool Running { get; private set; }
@@ -56,13 +78,16 @@ public static class ManualFanService
                 _unsupported = false;
                 _openFailures = 0;
                 _recoveryAttempts = 0;
+                _fanStallTripped = false;
+                CancelFailsafeLocked();
+                _failsafeWaiting = false;
             }
             if (!Enabled || !AppConfig.IsMode("auto_apply_fans"))
             {
                 Stop();
                 return;
             }
-            if (_unsupported)
+            if (_unsupported || _fanStallTripped || _failsafeWaiting)
                 return;
             if (!Start(interactive) && interactive)
                 AppConfig.Set(ConfigKey, 0);
@@ -94,15 +119,23 @@ public static class ManualFanService
         _everOpened = true;
         _openFailures = 0;
         _healthyTicks = 0;
+        _manualActive = false;
+        _dirty = true;
+        _nextPollTick = 0;
+        _lastWriteTick = 0;
+        _lastHealthTick = 0;
+        _lastWritten = null;
+        _stallTicks = null;
+        _lastUiText = "";
         _channel = channel;
         _fans = channel.Probe.Fans;
         _policy = new ManualFanPolicy();
         _errors = 0;
-        _timer = new System.Timers.Timer(TickMs);
+        _timer = new System.Timers.Timer(ActiveTickMs);
         _timer.Elapsed += (_, _) => Tick();
         _timer.Start();
         Running = true;
-        Logger.WriteLine($"ManualFan: started, {_fans} fans, {channel.Probe.Link} link, table {channel.Probe.Version}");
+        Logger.WriteLine($"ManualFan: started, {_fans} fans, {channel.Probe.Link} link, table {channel.Probe.Version} (FX706 Safe raw-PWM)");
         return true;
     }
 
@@ -119,6 +152,9 @@ public static class ManualFanService
         lock (_lock)
         {
             CancelRecoveryLocked();
+            CancelFailsafeLocked();
+            _failsafeWaiting = false;
+            _fanStallTripped = false;
             _recoveryAttempts = 0;
             StopInternalLocked(asyncDispose: false);
         }
@@ -131,11 +167,89 @@ public static class ManualFanService
         _recoveryCts = null;
     }
 
+    private static void CancelFailsafeLocked()
+    {
+        try { _failsafeCts?.Cancel(); } catch { }
+        try { _failsafeCts?.Dispose(); } catch { }
+        _failsafeCts = null;
+    }
+
+    private static void ScheduleFailsafeLocked(string reason, bool isSensorError)
+    {
+        CancelRecoveryLocked();
+        StopInternalLocked(asyncDispose: true);
+        _failsafeWaiting = true;
+        Status(reason);
+        Logger.WriteLine($"ManualFan: {reason} (fans handed back to BIOS Auto)");
+        if (!Enabled || !AppConfig.IsMode("auto_apply_fans") || _fanStallTripped)
+            return;
+
+        CancelFailsafeLocked();
+        var cts = new CancellationTokenSource();
+        _failsafeCts = cts;
+        var token = cts.Token;
+        _ = Task.Run(async () =>
+        {
+            int goodSensorTicks = 0;
+            try
+            {
+                while (!token.IsCancellationRequested)
+                {
+                    await Task.Delay(1000, token);
+                    if (!Enabled || !AppConfig.IsMode("auto_apply_fans") || _fanStallTripped)
+                        return;
+                    if (App.Wmi is not LinuxAsusWmi wmi)
+                        continue;
+
+                    int cpu = wmi.DeviceGet(TempCpuDevId);
+                    int gpu = wmi.DeviceGet(TempGpuDevId);
+                    if (isSensorError)
+                    {
+                        goodSensorTicks = (cpu > 0 && cpu <= 115) ? goodSensorTicks + 1 : 0;
+                        if (goodSensorTicks >= 2)
+                        {
+                            lock (_lock)
+                            {
+                                if (token.IsCancellationRequested) return;
+                                _failsafeWaiting = false;
+                            }
+                            Logger.WriteLine($"ManualFan: CPU sensor recovered ({cpu}°C), resuming");
+                            Sync(interactive: false);
+                            return;
+                        }
+                    }
+                    else
+                    {
+                        if (cpu > 0 && cpu <= ManualFanPolicy.CpuRecoverC && (gpu <= 0 || gpu <= ManualFanPolicy.GpuRecoverC))
+                        {
+                            lock (_lock)
+                            {
+                                if (token.IsCancellationRequested) return;
+                                _failsafeWaiting = false;
+                            }
+                            Logger.WriteLine($"ManualFan: cooled down (CPU={cpu}°C GPU={Math.Max(0, gpu)}°C), resuming");
+                            Sync(interactive: false);
+                            return;
+                        }
+                        Status($"FAILSAFE BIOS AUTO (CPU {cpu}°C | GPU {Math.Max(0, gpu)}°C)");
+                    }
+                }
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex)
+            {
+                Logger.WriteLine($"ManualFan: failsafe watcher error: {ex.Message}");
+            }
+        });
+    }
+
     private static void StopInternalLocked(bool asyncDispose)
     {
         if (!Running)
             return;
         Running = false;
+        _manualActive = false;
+        _lastUiText = "";
         _timer?.Stop();
         _timer?.Dispose();
         _timer = null;
@@ -217,7 +331,21 @@ public static class ManualFanService
         if (App.Wmi is not LinuxAsusWmi wmi || channel == null)
             return;
 
-        bool wasHot = _policy.Overheat;
+        long now = Environment.TickCount64;
+        bool uiActive = StatusChanged != null;
+        if (!uiActive)
+            _lastUiText = "";
+        if (!_dirty && now < _nextPollTick)
+            return;
+
+        int cpuTemp = wmi.DeviceGet(TempCpuDevId);
+        int gpuTemp = wmi.DeviceGet(TempGpuDevId);
+        bool dirty = _dirty;
+        _dirty = false;
+
+        int sleepMs = (uiActive || cpuTemp >= 65 || gpuTemp >= 60 || dirty) ? ActiveTickMs : IdleTickMs;
+        _nextPollTick = now + sleepMs - 50;
+
         int hystUp = AppConfig.GetMode("hysteresis_up");
         int hystDown = AppConfig.GetMode("hysteresis_down");
         var blend = new FanBlend(
@@ -226,39 +354,86 @@ public static class ManualFanService
             AppConfig.Get("fan_avg", -1),
             hystUp > 0 ? hystUp : 3,
             hystDown > 0 ? hystDown : 3);
-        var step = _policy.Next(wmi.DeviceGet(TempCpuDevId), wmi.DeviceGet(TempGpuDevId), _fans, blend, Curve);
-        if (_policy.Overheat != wasHot)
-            Logger.WriteLine($"ManualFan: overheat {(_policy.Overheat ? "on, full speed" : "off")}");
+        var step = _policy.Next(cpuTemp, gpuTemp, _fans, blend, Curve);
 
-        if (step.GiveBack)
+        if (step.GiveBack && step.Failsafe)
         {
-            // no CPU temp = flying blind, give the fans back and retry shortly
-            ScheduleRecoveryLocked("CPU temp unavailable");
+            ScheduleFailsafeLocked(step.Reason ?? "FAILSAFE BIOS AUTO", cpuTemp <= 0 || cpuTemp > 115);
             return;
         }
         if (step.Duty == null)
             return;
 
-        if (!channel.Set(step.Duty.Select(d => (d <= 0 ? 0 : Math.Clamp((int)Math.Round(d * 255.0 / 100.0), 0, 255))).ToArray()))
+        bool changed = !_manualActive || dirty || _lastWritten == null || !step.Duty.SequenceEqual(_lastWritten);
+        bool keepAlive = now - _lastWriteTick >= KeepAliveMs;
+        if (changed || keepAlive)
         {
-            if (!channel.Alive || ++_errors >= MaxHelperErrors)
-                ScheduleRecoveryLocked("EC not answering");
-            return;
-        }
-        _errors = 0;
-        if (++_healthyTicks >= 10)
-            _recoveryAttempts = 0;
-        Status(string.Join("   ", step.Duty.Select((d, fan) =>
-        {
-            string name = fan == 0 ? "CPU" : fan == 1 ? "GPU" : "Mid";
-            if (FanSensorControl.FanRpm)
+            if (!channel.Set(step.Duty))
             {
-                int rpm = wmi.GetFanRpm(fan);
-                int dispRpm = rpm > 0 ? rpm : FanSensorControl.PercentToRpm(fan, d);
-                return $"{name} {dispRpm} RPM ({d}%)";
+                if (!channel.Alive || ++_errors >= MaxHelperErrors)
+                    ScheduleRecoveryLocked("EC not answering");
+                return;
             }
-            return $"{name} {d}%";
-        })));
+            _errors = 0;
+            _lastWritten = (int[])step.Duty.Clone();
+            _lastWriteTick = now;
+            _manualActive = true;
+            if (++_healthyTicks >= 10)
+                _recoveryAttempts = 0;
+        }
+
+        // Silent bearing stall guard: PWM >= 80 & 0 RPM for ~20s -> return to BIOS Auto
+        if (_manualActive && !_fanStallTripped && now - _lastHealthTick >= HealthIntervalMs)
+        {
+            _lastHealthTick = now;
+            int tracked = Math.Min(_fans, 2);
+            _stallTicks ??= new int[tracked];
+            bool tripped = false;
+            for (int f = 0; f < tracked && f < (_lastWritten?.Length ?? 0); f++)
+            {
+                if (_lastWritten![f] >= StallPwmThreshold)
+                {
+                    int rpm = wmi.GetFanRpm(f);
+                    _stallTicks[f] = rpm == 0 ? _stallTicks[f] + 1 : 0;
+                    if (_stallTicks[f] >= StallTicksLimit)
+                        tripped = true;
+                }
+                else
+                {
+                    _stallTicks[f] = 0;
+                }
+            }
+            if (tripped)
+            {
+                _fanStallTripped = true;
+                Logger.WriteLine("ManualFan: bearing stall guard tripped (PWM >= 80 & 0 RPM for 20s), returning to BIOS Auto");
+                StopInternalLocked(asyncDispose: true);
+                Status("Stall guard -> BIOS Auto");
+                return;
+            }
+        }
+
+        if (uiActive)
+        {
+            int effGpu = gpuTemp > 0 ? gpuTemp : cpuTemp;
+            string text = string.Join(" | ", step.Duty.Select((pwm, fan) =>
+            {
+                string name = fan == 0 ? "CPU" : fan == 1 ? "GPU" : "Mid";
+                int temp = fan == 1 ? effGpu : cpuTemp;
+                if (FanSensorControl.FanRpm)
+                {
+                    int rpm = wmi.GetFanRpm(fan);
+                    int dispRpm = rpm > 0 ? ((rpm + 50) / 100) * 100 : 0;
+                    return $"{name} {temp}°C - {dispRpm}RPM (0x{pwm:X2})";
+                }
+                return $"{name} {temp}°C - {pwm * 100 / 255}% (0x{pwm:X2})";
+            }));
+            if (text != _lastUiText)
+            {
+                _lastUiText = text;
+                Status(text);
+            }
+        }
     }
 
     /// <summary>
@@ -455,6 +630,11 @@ public static class ManualFanService
                 if (wasRunning && Running)
                 {
                     _policy = new ManualFanPolicy();
+                    _manualActive = false;
+                    _dirty = true;
+                    _nextPollTick = 0;
+                    _lastWritten = null;
+                    _stallTicks = null;
                     _timer?.Start();
                 }
             }

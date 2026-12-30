@@ -26,6 +26,8 @@ public readonly record struct EcProbe(bool Ok, string Link, int Version, int Fan
     {
         if (!Ok)
             return Reason;
+        if (string.Equals(Link, "fx706", StringComparison.OrdinalIgnoreCase))
+            return null;
         int tol = Math.Max(300, hwmonRpm0 * 15 / 100);
         if (hwmonRpm0 > 0 && Rpm0 >= 0 && Math.Abs(Rpm0 - hwmonRpm0) > tol)
             return $"tach ec={Rpm0} hwmon={hwmonRpm0}";

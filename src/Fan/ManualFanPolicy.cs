@@ -1,230 +1,142 @@
 namespace GHelper.Linux.Fan;
 
-/// <summary>Temperature knobs: smoothing window (fan_hysteresis),
-/// own vs hotter sensor (fan_shift), fixed CPU/GPU mix (fan_avg, -1 = off).</summary>
+/// <summary>Temperature knobs: Window (kept for config compat),
+/// Fan Shift PWM trim (0-100, 50 = neutral), fixed CPU/GPU mix (fan_avg, -1 = off),
+/// and Ramp Up / Ramp Down hysteresis levels (1-5, 3 = Medium).</summary>
 public readonly record struct FanBlend(int Window, int Shift, int Avg, int RampUp = 3, int RampDown = 3);
 
-/// <summary>One tick: duty percent per fan (null = nothing to send), or
-/// GiveBack when the fans must go back to the BIOS.</summary>
-public readonly record struct FanStep(int[]? Duty, bool GiveBack);
+/// <summary>One tick: raw 0-255 PWM duty per fan (null = nothing to send), or
+/// GiveBack/Failsafe when control must return to BIOS auto.</summary>
+public readonly record struct FanStep(int[]? Duty, bool GiveBack, bool Failsafe = false, string? Reason = null);
 
 /// <summary>
-/// FX706HF-calibrated smooth EC fan controller (linear PWM down to real motor floor):
-///  1. 3-sample median spike filter (rejects 1s Intel turbo bursts with zero steady lag)
-///  2. Asymmetric EMA smoothing (fast thermal attack, calm decay)
-///  3. Asymmetric temp deadband (+0.8 C / -1.5 C) + 3.75s cooldown hold timer
-///  4. Hardware-matched zero-RPM floor (CPU 12% / GPU 8%) + 2.0 C Schmitt trigger
-///  5. Smooth ramp from 0 -> minSpin -> target (+2%/tick normal, +4%/tick large jump, -1%/tick down)
-///  6. Immediate 100% thermal safety override at 92 C (clears below 85 C)
+/// 1:1 port of Windows FX706 Safe Edition (SafeExperimentalFan.cs):
+///  1. Continuous fractional EMA with _hystAlpha = { 1.0, 0.50, 0.25, 0.14, 0.08 }
+///  2. Independent CPU & GPU tracking (dGPU sleep falls back to CPU temp)
+///  3. Piecewise raw 0-255 PWM curve (0-50% -> 20..150, 50-100% -> 150..255, floor 0x14)
+///  4. Fan Shift as PWM trim: (fanShift - 50) * 0.5 (-25..+25 PWM, 50 = neutral)
+///  5. Thermal safety floors: >=75 C -> min 0x80 (128), >=82 C -> min 0xBF (191)
+///  6. BIOS Auto failsafe: CPU >=88 C or GPU >=83 C (recovers <=80 C and <=75 C),
+///     or 3 consecutive invalid CPU temp reads (<=0 or >115 C)
 /// </summary>
 public sealed class ManualFanPolicy
 {
-    public const int OverheatOn = 92;
-    public const int OverheatOff = 85;
+    public const int CpuFailsafeC = 88;
+    public const int GpuFailsafeC = 83;
+    public const int CpuRecoverC = 80;
+    public const int GpuRecoverC = 75;
+    public const int OverheatOn = CpuFailsafeC;
+    public const int OverheatOff = CpuRecoverC;
+    public const int MinSpinPwm255 = 0x14; // 20/255 (~7.8%)
 
     private const int MaxTempFailures = 3;
-    private const double TempRiseDeadbandC = 0.8;
-    private const int CooldownHoldTicks = 3;        // 3 * 1000ms = 3s hold before stepping down
-    private const double ZeroRpmHysteresisC = 2.0;  // 2 C below turn-on so idle actually turns off
-    private const int DutyDeadbandPct = 1;
-    private const int MaxRampUpPerTick = 3;         // responsive spin-up at 1s tick
-    private const int FastRampUpPerTick = 5;        // fast ramp when gap > 15%
-    private const int FastRampThresholdPct = 15;
-    private const int MaxRampDownPerTick = 2;       // smooth spin-down without feeling stuck
+    private static readonly double[] HystAlpha = [1.0, 0.50, 0.25, 0.14, 0.08];
 
-    // Calibrated on FX706HF pwm sweep: CPU spins cleanly at ~31/255 (12%), GPU at ~20/255 (8%)
-    private const int MinSpinCpuPct = 12;
-    private const int MinSpinGpuPct = 8;
-
-    private readonly Queue<int> _rawCpu = new(3);
-    private readonly Queue<int> _rawGpu = new(3);
-    private double _emaCpu = -1;
-    private double _emaGpu = -1;
-    private double _effCpu = -1;
-    private double _effGpu = -1;
-    private int _cpuHold;
-    private int _gpuHold;
-    private int[]? _lastDuty;
-    private int _tempFailures;
+    private double _smoothCpu = -1;
+    private double _smoothGpu = -1;
+    private int _badReadCount;
 
     public bool Overheat { get; private set; }
+    public bool FailsafeTripped { get; private set; }
+    public bool SensorErrorTripped { get; private set; }
+
+    public void ResetSmoothing(int cpu = -1, int gpu = -1)
+    {
+        _smoothCpu = cpu > 0 ? cpu : -1;
+        _smoothGpu = gpu > 0 ? gpu : (cpu > 0 ? cpu : -1);
+    }
 
     public FanStep Next(int cpu, int gpu, int fans, FanBlend blend, Func<int, byte[]> curve)
     {
-        if (cpu <= 0)
-            return new(null, ++_tempFailures >= MaxTempFailures);
-        _tempFailures = 0;
-
-        int hottest = Math.Max(cpu, gpu);
-        Overheat = hottest >= OverheatOn || (Overheat && hottest >= OverheatOff);
-
-        int window = Math.Clamp(blend.Window, 1, 30);
-        int rampUp = Math.Clamp(blend.RampUp, 1, 5);
-        int rampDown = Math.Clamp(blend.RampDown, 1, 5);
-
-        double alphaUp = rampUp switch
+        if (cpu <= 0 || cpu > 115)
         {
-            1 => 0.65,
-            2 => 0.45,
-            4 => 0.20,
-            5 => 0.12,
-            _ => Math.Clamp(2.2 / (window + 2.0), 0.25, 0.55)
-        };
-        double riseDeadband = rampUp switch
-        {
-            1 => 0.3,
-            2 => 0.5,
-            4 => 1.2,
-            5 => 1.8,
-            _ => TempRiseDeadbandC
-        };
-        int maxRampUp = rampUp switch
-        {
-            1 => 6,
-            2 => 4,
-            4 => 2,
-            5 => 1,
-            _ => MaxRampUpPerTick
-        };
-        int fastRampUp = rampUp switch
-        {
-            1 => 10,
-            2 => 7,
-            4 => 4,
-            5 => 2,
-            _ => FastRampUpPerTick
-        };
-
-        double alphaDown = rampDown switch
-        {
-            1 => 0.45,
-            2 => 0.30,
-            4 => 0.12,
-            5 => 0.07,
-            _ => Math.Clamp(1.4 / (window + 2.0), 0.15, 0.35)
-        };
-        int holdReset = rampDown switch
-        {
-            1 => 1,
-            2 => 2,
-            4 => 5,
-            5 => 8,
-            _ => CooldownHoldTicks
-        };
-        int maxRampDown = rampDown switch
-        {
-            1 => 5,
-            2 => 3,
-            4 => 1,
-            5 => 1,
-            _ => MaxRampDownPerTick
-        };
-
-        // Stage 1 + 2 + 3: Median3 -> Asymmetric EMA -> Deadband + Cooldown Hold
-        double medCpu = PushAndMedian3(_rawCpu, cpu);
-        _emaCpu = Smooth(_emaCpu, medCpu, alphaUp, alphaDown);
-        _effCpu = UpdateEffective(_effCpu, _emaCpu, ref _cpuHold, riseDeadband, holdReset);
-
-        if (gpu > 0)
-        {
-            double medGpu = PushAndMedian3(_rawGpu, gpu);
-            _emaGpu = Smooth(_emaGpu, medGpu, alphaUp, alphaDown);
-            _effGpu = UpdateEffective(_effGpu, _emaGpu, ref _gpuHold, riseDeadband, holdReset);
-        }
-        else
-        {
-            _rawGpu.Clear();
-            _emaGpu = -1;
-            _effGpu = -1;
-            _gpuHold = 0;
-        }
-
-        bool gpuOk = _effGpu > 0;
-        double cpuSrc, gpuSrc;
-        if (blend.Avg >= 0 && gpuOk)
-        {
-            cpuSrc = gpuSrc = ManualFanMath.ApplyAvg(_effCpu, _effGpu, blend.Avg);
-        }
-        else if (gpuOk)
-        {
-            cpuSrc = ManualFanMath.ApplyShift(_effCpu, _effGpu, blend.Shift);
-            gpuSrc = ManualFanMath.ApplyShift(_effGpu, _effCpu, blend.Shift);
-        }
-        else
-        {
-            cpuSrc = gpuSrc = _effCpu;
-        }
-
-        if (_lastDuty == null || _lastDuty.Length != fans)
-        {
-            _lastDuty = new int[fans];
-            Array.Fill(_lastDuty, -1);
-        }
-
-        var duty = new int[fans];
-        for (int fan = 0; fan < fans; fan++)
-        {
-            if (Overheat)
+            _badReadCount++;
+            if (_badReadCount >= MaxTempFailures && !SensorErrorTripped)
             {
-                duty[fan] = 100;
-                _lastDuty[fan] = 100;
-                continue;
+                SensorErrorTripped = true;
+                FailsafeTripped = true;
+                Overheat = false;
+                return new(null, true, true, "Sensor Error -> BIOS Auto");
             }
+            return new(null, false, SensorErrorTripped, SensorErrorTripped ? "Sensor Error -> BIOS Auto" : null);
+        }
+        _badReadCount = 0;
+        if (SensorErrorTripped)
+        {
+            SensorErrorTripped = false;
+            FailsafeTripped = false;
+            ResetSmoothing(cpu, gpu);
+        }
 
-            byte[] fanCurve = curve(fan);
-            double src = fan == 1 ? gpuSrc : cpuSrc;
-            int minSpin = Math.Clamp(Helpers.AppConfig.Get($"fan_min_spin_{fan}", fan == 1 ? MinSpinGpuPct : MinSpinCpuPct), 5, 25);
-            int target = (int)Math.Clamp(Math.Round(InterpolateLinear(fanCurve, src)), 0, 100);
-            int prev = _lastDuty[fan];
+        int safeGpu = gpu > 0 && gpu <= 115 ? gpu : 0;
 
-            int next;
-            if (prev < 0)
+        if (cpu >= CpuFailsafeC || safeGpu >= GpuFailsafeC)
+        {
+            FailsafeTripped = true;
+            Overheat = true;
+            return new(null, true, true, $"FAILSAFE BIOS AUTO (CPU {cpu}°C | GPU {safeGpu}°C)");
+        }
+
+        if (FailsafeTripped)
+        {
+            if (cpu <= CpuRecoverC && (safeGpu == 0 || safeGpu <= GpuRecoverC))
             {
-                // Initial tick: stay off below motor spin threshold; otherwise match curve immediately
-                next = target >= minSpin ? target : 0;
-            }
-            else if (prev == 0)
-            {
-                // Starting from OFF: never jump straight to high RPM — begin gently at minSpin
-                next = target >= minSpin ? minSpin : 0;
+                FailsafeTripped = false;
+                Overheat = false;
+                ResetSmoothing(cpu, safeGpu);
             }
             else
             {
-                // Already spinning: apply 2 C zero-RPM hysteresis before shutting down
-                if (target < minSpin)
-                {
-                    double hystTarget = InterpolateLinear(fanCurve, src + ZeroRpmHysteresisC);
-                    target = hystTarget >= minSpin ? minSpin : 0;
-                }
-
-                if (target == 0)
-                {
-                    // Smooth ramp down to minSpin, then turn off cleanly
-                    next = prev <= minSpin ? 0 : Math.Max(minSpin, prev - maxRampDown);
-                }
-                else if (Math.Abs(target - prev) < DutyDeadbandPct)
-                {
-                    next = prev;
-                }
-                else if (target > prev)
-                {
-                    int stepUp = (target - prev) > FastRampThresholdPct ? fastRampUp : maxRampUp;
-                    next = Math.Min(target, prev + stepUp);
-                }
-                else
-                {
-                    next = Math.Max(target, prev - maxRampDown);
-                }
+                return new(null, false, true, $"FAILSAFE BIOS AUTO (CPU {cpu}°C | GPU {safeGpu}°C)");
             }
-
-            duty[fan] = next;
-            _lastDuty[fan] = next;
         }
 
-        return new(duty, false);
+        int hystUp = Math.Clamp(blend.RampUp > 0 ? blend.RampUp : 3, 1, 5);
+        int hystDown = Math.Clamp(blend.RampDown > 0 ? blend.RampDown : 3, 1, 5);
+        double aUp = HystAlpha[hystUp - 1];
+        double aDown = HystAlpha[hystDown - 1];
+
+        int effGpuTemp = safeGpu > 0 ? safeGpu : cpu;
+        _smoothCpu = _smoothCpu < 0 ? cpu : _smoothCpu + (cpu - _smoothCpu) * (cpu >= _smoothCpu ? aUp : aDown);
+        _smoothGpu = _smoothGpu < 0 ? effGpuTemp : _smoothGpu + (effGpuTemp - _smoothGpu) * (effGpuTemp >= _smoothGpu ? aUp : aDown);
+
+        double cpuSrc = _smoothCpu;
+        double gpuSrc = _smoothGpu;
+        if (blend.Avg >= 0 && safeGpu > 0)
+            cpuSrc = gpuSrc = ManualFanMath.ApplyAvg(_smoothCpu, _smoothGpu, blend.Avg);
+
+        int fanShift = Math.Clamp(blend.Shift, 0, 100);
+        var duty255 = new int[fans];
+        for (int fan = 0; fan < fans; fan++)
+        {
+            byte[] fanCurve = curve(fan);
+            double src = fan == 1 ? gpuSrc : cpuSrc;
+            int rawTemp = fan == 1 ? effGpuTemp : cpu;
+            double rawPct = InterpolateCurve(fanCurve, src);
+            duty255[fan] = CurveToDuty255(rawPct, rawTemp, fanShift);
+        }
+
+        return new(duty255, false, false, null);
     }
 
-    private static double InterpolateLinear(byte[] curve, double temp)
+    public static int CurveToDuty255(double rawPct, int rawTemp, int fanShift)
+    {
+        if (rawTemp >= 82)
+            return Math.Clamp(Math.Max((int)Math.Round(rawPct * 2.55), 0xBF), 0xBF, 0xFF);
+        if (rawTemp >= 75)
+            return Math.Clamp(Math.Max((int)Math.Round(rawPct * 2.55), 0x80), 0x80, 0xFF);
+
+        if (rawPct <= 0.05)
+            return 0x00;
+
+        double baseDuty = rawPct <= 50.0
+            ? 20.0 + (rawPct / 50.0) * (150.0 - 20.0)
+            : 150.0 + ((rawPct - 50.0) / 50.0) * (255.0 - 150.0);
+        double shiftDelta = (Math.Clamp(fanShift, 0, 100) - 50) * 0.5;
+        return Math.Clamp((int)Math.Round(baseDuty + shiftDelta), MinSpinPwm255, 0xFF);
+    }
+
+    public static double InterpolateCurve(byte[] curve, double temp)
     {
         int n = curve.Length / 2;
         if (n <= 0)
@@ -238,77 +150,16 @@ public sealed class ManualFanPolicy
         {
             int t0 = curve[i];
             int t1 = curve[i + 1];
-            if (temp <= t1)
+            int s0 = curve[n + i];
+            int s1 = curve[n + i + 1];
+            if (temp >= t0 && temp <= t1)
             {
-                int s0 = curve[n + i];
-                int s1 = curve[n + i + 1];
-                if (t1 <= t0)
+                if (t1 == t0)
                     return s1;
-                return s0 + (s1 - s0) * (temp - t0) / (t1 - t0);
+                double ratio = (temp - t0) / (double)(t1 - t0);
+                return s0 + ratio * (s1 - s0);
             }
         }
         return curve[2 * n - 1];
-    }
-
-    private static double PushAndMedian3(Queue<int> q, int raw)
-    {
-        q.Enqueue(raw);
-        while (q.Count > 3)
-            q.Dequeue();
-
-        if (q.Count == 1)
-            return raw;
-        if (q.Count == 2)
-        {
-            int sum = 0;
-            foreach (int v in q)
-                sum += v;
-            return sum / 2.0;
-        }
-
-        int a = 0, b = 0, c = 0, idx = 0;
-        foreach (int v in q)
-        {
-            if (idx == 0) a = v;
-            else if (idx == 1) b = v;
-            else c = v;
-            idx++;
-        }
-        return Math.Max(Math.Min(a, b), Math.Min(Math.Max(a, b), c));
-    }
-
-    private static double Smooth(double current, double sample, double alphaUp, double alphaDown)
-    {
-        if (current <= 0)
-            return sample;
-        double alpha = sample >= current ? alphaUp : alphaDown;
-        return current + alpha * (sample - current);
-    }
-
-    private static double UpdateEffective(double eff, double ema, ref int holdTicks, double riseDeadbandC, int holdResetTicks)
-    {
-        if (eff <= 0)
-        {
-            holdTicks = holdResetTicks;
-            return ema;
-        }
-
-        if (ema >= eff + riseDeadbandC)
-        {
-            holdTicks = holdResetTicks;
-            return ema;
-        }
-
-        if (ema < eff)
-        {
-            if (holdTicks > 0)
-            {
-                holdTicks--;
-                return eff;
-            }
-            return ema;
-        }
-
-        return eff;
     }
 }
