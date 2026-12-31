@@ -41,7 +41,6 @@ public static class Program
             HidIdleCloseTests.RunAll();
             PlasmaPanelLayoutTests.RunAll();
             MutterBackendTests.RunAll();
-            SpeechTests.RunAll();
             HotkeyMapTests.RunAll();
             Cs35l56SoftVolumeTests.RunAll();
             CliTests.RunAll();

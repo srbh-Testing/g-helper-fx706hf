@@ -143,7 +143,6 @@ public static class InputDispatcher
                 else if (GetKeyAction(key) == "dictate")
                     AppConfig.Remove(key);
             }
-            Speech.Dictation.NotifyChanged();
         }
     }
 
@@ -157,7 +156,6 @@ public static class InputDispatcher
             return;
         }
         AppConfig.Set(bindingName, action);
-        Speech.Dictation.NotifyChanged();
     }
 
     /// <summary>Get the current action for a configurable key binding.</summary>
@@ -213,8 +211,6 @@ public static class InputDispatcher
     /// <summary>A configurable key went up. Only a held action (dictate) uses it.</summary>
     public static void DispatchKeyBindingRelease(string bindingName)
     {
-        if (GetKeyAction(bindingName) == "dictate")
-            Speech.Dictation.KeyUp();
     }
 
     /// <summary>
@@ -314,10 +310,6 @@ public static class InputDispatcher
                     App.System?.ShowNotification(Labels.Get("mini_led"),
                         nextMiniLed != 0 ? Labels.Get("enabled") : Labels.Get("disabled"),
                         "preferences-desktop-display");
-                break;
-
-            case "dictate":
-                Speech.Dictation.KeyDown();
                 break;
 
             case "camera":

@@ -21,14 +21,7 @@ public partial class DevWindowsWindow : Window
         ("dGPU Apps", () => new GpuAppsWindow()),
         ("Fn Lock Remap", () => new FnLockWindow()),
         ("NumberPad", () => new NumberPadWindow()),
-        ("Audio", () => new AudioWindow()),
-        ("Equalizer", () => new EqWindow()),
-        ("Noise Suppression", () => new NoiseWindow()),
-        ("Vocoder", () => new VocoderWindow()),
-        ("Delay", () => new DelayWindow()),
-        ("Reverb", () => new ReverbWindow()),
         ("Changelog", () => new ChangelogWindow()),
-        ("Arcade", () => new ArcadeWindow()),
     };
 
     public DevWindowsWindow()

@@ -1075,9 +1075,6 @@
                                       Margin="0,4"
                                       IsCheckedChanged="CheckDisableAudio_Changed" />
 
-                            <CheckBox x:Name="checkDisableAsr" Content="{i18n:Label disable_asr_label}"
-                                      Margin="0,4"
-                                      IsCheckedChanged="CheckDisableAsr_Changed" />
 
                             <StackPanel x:Name="panelSpeakerVolumeFix" IsVisible="False">
                                 <CheckBox x:Name="checkSpeakerVolumeFix" Content="{i18n:Label speaker_volume_fix}"
@@ -1093,9 +1090,6 @@
                     </Border>
 
                     <!-- Speech to text: the same controls as its window. -->
-                    <Border x:Name="borderAsr" Classes="panel">
-                        <views:AsrPanel />
-                    </Border>
 
                 </StackPanel>
 

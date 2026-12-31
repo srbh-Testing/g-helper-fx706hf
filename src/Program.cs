@@ -22,12 +22,6 @@ class Program
             return;
         }
 
-        if (args.Length > 0 && args[0] == CommandLine.AsrWorker)
-        {
-            Environment.Exit(GHelper.Linux.Speech.AsrWorker.Run());
-            return;
-        }
-
         // Early-start systemd units (COSMIC autostart) may lack session vars;
         // import them from the systemd user manager before anything reads them.
         if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("XDG_CURRENT_DESKTOP")))

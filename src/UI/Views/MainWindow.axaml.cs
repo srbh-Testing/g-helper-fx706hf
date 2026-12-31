@@ -32,7 +32,6 @@ public partial class MainWindow : Window
     // Easter egg: click version label 7 times → arcade game
     private int _versionClickCount;
     private DateTime _versionClickStart;
-    private ArcadeWindow? _arcadeWindow;
 
     // Accent colors matching G-Helper's RForm.cs
     private static readonly IBrush AccentBrush = new SolidColorBrush(Color.Parse("#4CC2FF"));
@@ -42,7 +41,6 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         panelAudio.IsVisible = false;
-        Speech.Dictation.Changed += RefreshAudioToggle;
         Labels.LanguageChanged += () => Avalonia.Threading.Dispatcher.UIThread.Post(() => ApplyLabels());
         InitDonate();
 
@@ -130,10 +128,6 @@ public partial class MainWindow : Window
             (Helpers.AppConfig.IsHandheldDevice() || Platform.Linux.ImmutableOs.IsSteamOs)
             && !Platform.Linux.SteamShortcuts.IsSteamDeckGameMode;
 
-        // Arcade launcher: handhelds + SteamOS (gamepad-playable).
-        buttonArcade.IsVisible =
-            Helpers.AppConfig.IsHandheldDevice() || Platform.Linux.ImmutableOs.IsSteamOs;
-
         // Dev-only launchers for UI checks on machines without the
         // matching hardware: every app window, and force-show toggles
         // for hardware-gated panels.
@@ -199,8 +193,6 @@ public partial class MainWindow : Window
         buttonColor2.SetValue(Avalonia.Controls.ToolTip.TipProperty, Labels.Get("color_secondary"));
 
         // Audio panel localisation.
-        Avalonia.Controls.ToolTip.SetTip(buttonAudio,
-            Labels.Get("audio_configure_chain"));
         Avalonia.Controls.ToolTip.SetTip(buttonAudioToggle,
             Labels.Get("audio_toggle_tooltip"));
 
@@ -1740,9 +1732,6 @@ public partial class MainWindow : Window
         // Version + model in footer
         labelVersion.Text = Labels.Format("version_prefix", Helpers.AppConfig.AppVersion, model);
 
-        // Play glyph + localized game title.
-        labelArcade.Text = "\u25B6  " + Labels.Get("arcade_game_title");
-
         // Check autostart status from config (suppress to avoid re-writing .desktop file)
         _suppressEvents = true;
         checkStartup.IsChecked = Helpers.AppConfig.IsNotFalse("autostart");
@@ -1808,8 +1797,6 @@ public partial class MainWindow : Window
         }
     }
 
-    private AudioWindow? _audioWindow;
-
     /// <summary>
     /// Click on the FN-Lock-style toggle at the right of the Microphone
     /// header: starts or stops the audio helper. Persists the user's
@@ -1819,46 +1806,9 @@ public partial class MainWindow : Window
     {
         Helpers.AudioHelper.Instance.ToggleMaster();
         RefreshAudioToggle();
-        _audioWindow?.RefreshFromMain();
     }
 
-    private AsrWindow? _asrWindow;
 
-    private void ButtonAsr_Click(object? sender, RoutedEventArgs e)
-    {
-        if (_asrWindow == null || !_asrWindow.IsVisible)
-        {
-            _asrWindow = new AsrWindow();
-            if (Helpers.AppConfig.Is("topmost"))
-                _asrWindow.Topmost = true;
-            WindowPositioner.CenterOfMainWindowOrPrimaryMonitor(_asrWindow);
-            _asrWindow.Show();
-        }
-        else
-        {
-            _asrWindow.Activate();
-        }
-    }
-
-    /// <summary>
-    /// Click on the chain-configuration button below the toggle: opens the
-    /// dedicated audio window. Never changes the helper's running state.
-    /// </summary>
-    private void ButtonAudio_Click(object? sender, RoutedEventArgs e)
-    {
-        if (_audioWindow == null || !_audioWindow.IsVisible)
-        {
-            _audioWindow = new AudioWindow();
-            if (Helpers.AppConfig.Is("topmost"))
-                _audioWindow.Topmost = true;
-            WindowPositioner.CenterOfMainWindowOrPrimaryMonitor(_audioWindow);
-            _audioWindow.Show();
-        }
-        else
-        {
-            _audioWindow.Activate();
-        }
-    }
 
     /// <summary>
     /// Sync the FN-Lock-style toggle's label + style class to the helper's
@@ -1867,14 +1817,10 @@ public partial class MainWindow : Window
     /// </summary>
     public void RefreshAudioToggle()
     {
-        // With the virtual microphone disabled, the row stays for the speech to text button.
         bool audioVisible = !Helpers.AppConfig.Is("disable_audio");
-        bool asrVisible = Speech.Dictation.Visible;
-        bool changed = panelAudio.IsVisible != (audioVisible || asrVisible);
+        bool changed = panelAudio.IsVisible != audioVisible;
         panelAudio.IsVisible = false;
-        buttonAudio.IsVisible = buttonAudioToggle.IsVisible = audioVisible;
-        buttonAsr.IsVisible = asrVisible;
-        buttonAsr.Classes.Set("audio-on", Speech.Dictation.On);
+        buttonAudioToggle.IsVisible = audioVisible;
 
         bool on = Helpers.AudioHelper.Instance.IsRunning;
         labelAudioToggle.Text = on ? Labels.Get("audio_toggle_on") : Labels.Get("audio_toggle_off");
@@ -2022,26 +1968,11 @@ public partial class MainWindow : Window
             if (_versionClickCount >= 7)
             {
                 _versionClickCount = 0;
-                OpenArcade();
             }
         };
     }
 
-    private void ButtonArcade_Click(object? sender, RoutedEventArgs e) => OpenArcade();
 
-    private void OpenArcade()
-    {
-        if (_arcadeWindow == null || !_arcadeWindow.IsVisible)
-        {
-            _arcadeWindow = new ArcadeWindow();
-            WindowPositioner.CenterOfMainWindowOrPrimaryMonitor(_arcadeWindow);
-            _arcadeWindow.Show();
-        }
-        else
-        {
-            _arcadeWindow.Activate();
-        }
-    }
 
     // Updates + Quit
 
@@ -2076,8 +2007,6 @@ public partial class MainWindow : Window
         ("fans", buttonFans, ButtonFans_Click),
         ("extra", buttonExtra, ButtonExtra_Click),
         ("updates", buttonUpdates, ButtonUpdates_Click),
-        ("speech", buttonAsr, ButtonAsr_Click),
-        ("audio", buttonAudio, ButtonAudio_Click),
     ];
 
     /// <summary>The windows this laptop shows a button for, and "main".</summary>

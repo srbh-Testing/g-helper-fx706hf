@@ -293,22 +293,6 @@
                                Text="{i18n:Label audio_header_microphone}"
                                VerticalAlignment="Center" />
                     <!-- Speech to text: opens its window; green while it is on. -->
-                    <Button Grid.Column="2" x:Name="buttonAsr" Classes="ghelper"
-                            Click="ButtonAsr_Click"
-                            Height="26" Width="32" Padding="0"
-                            HorizontalAlignment="Center" HorizontalContentAlignment="Center"
-                            Margin="0,0,6,0" VerticalAlignment="Center">
-                        <ctrl:Icon IconName="dictate" Width="14" Height="14"
-                                   VerticalAlignment="Center" />
-                    </Button>
-                    <Button Grid.Column="3" x:Name="buttonAudio" Classes="ghelper"
-                            Click="ButtonAudio_Click"
-                            Height="26" Width="32" Padding="0"
-                            HorizontalAlignment="Center" HorizontalContentAlignment="Center"
-                            Margin="0,0,6,0" VerticalAlignment="Center">
-                        <ctrl:Icon IconName="equalizer" Width="14" Height="14"
-                                   VerticalAlignment="Center" />
-                    </Button>
                     <Button Grid.Column="4" x:Name="buttonAudioToggle" Classes="ghelper"
                             Click="ButtonAudioToggle_Click"
                             Height="26" Padding="10,0"
@@ -427,15 +411,6 @@
                                Text="G-Helper Linux v1.0.0" FontSize="12" Margin="0,0,0,6" />
 
                     <!-- Arcade (handhelds / SteamOS) -->
-                    <Button x:Name="buttonArcade" Classes="ghelper"
-                            IsVisible="False"
-                            HorizontalAlignment="Stretch" Height="44"
-                            Margin="0,0,0,6"
-                            Click="ButtonArcade_Click">
-                        <TextBlock x:Name="labelArcade" Text="ROG FIGHTER"
-                                   HorizontalAlignment="Center" VerticalAlignment="Center"
-                                   FontSize="15" FontWeight="SemiBold" />
-                    </Button>
 
                     <!-- Donate + Updates + Quit -->
                     <Grid ColumnDefinitions="Auto,*,Auto,Auto">

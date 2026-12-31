@@ -418,8 +418,6 @@ public class App : Application
                 });
             }
 
-            Avalonia.Threading.Dispatcher.UIThread.Post(Speech.Dictation.Apply);
-
             // CS35L56 soft volume: the rule and the codec levels follow the setting.
             Task.Run(Platform.Linux.Cs35l56SoftVolume.Sync);
 
@@ -1439,9 +1437,6 @@ public class App : Application
         { GHelper.Linux.Fan.ManualFanService.Stop(); }
         catch { }
         try
-        { Speech.Dictation.Shutdown(); }
-        catch { }
-        try
         { Input?.Dispose(); }
         catch { }
         try
@@ -1485,7 +1480,6 @@ public class App : Application
         GHelper.Linux.Input.GamepadNav.Stop();
         GHelper.Linux.Input.NumberPad.Stop();
         GHelper.Linux.Fan.ManualFanService.Stop();
-        Speech.Dictation.Shutdown();
         Platform.Linux.StatusLed.Shutdown();
         Input?.Dispose();
         Wmi?.Dispose();
