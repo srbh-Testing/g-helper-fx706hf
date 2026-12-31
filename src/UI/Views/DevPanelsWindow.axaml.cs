@@ -14,10 +14,6 @@ public partial class DevPanelsWindow : Window
 
     private static readonly Toggle[] Toggles =
     {
-        new("AnimeMatrix panel", "Main window", "show_anime_matrix_dev",
-            () => App.MainWindowInstance?.RefreshAnimeMatrix()),
-        new("Slash panel", "Main window", "show_slash_dev",
-            () => App.MainWindowInstance?.RefreshSlash()),
         new("GPU panel + Ultimate/Optimized buttons", "Main window", "show_gpu_dev",
             () => App.MainWindowInstance?.RefreshGpuModePublic()),
         new("MiniLED button", "Main window", "show_miniled_dev",

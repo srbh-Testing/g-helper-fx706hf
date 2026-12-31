@@ -59,15 +59,6 @@ public partial class MainWindow : Window
             {
                 _batteryRefreshCounter = 0;
                 RefreshBattery();
-                Task.Run(() =>
-                {
-                    Peripherals.PeripheralsProvider.RefreshBatteryForAllDevices();
-                    // Re-scan for BT devices (HidSharp misses BT hidraw).
-                    try
-                    { Peripherals.PeripheralsProvider.DetectAllMice(); }
-                    catch { }
-                    Avalonia.Threading.Dispatcher.UIThread.Post(VisualizePeripherals);
-                });
             }
             PollGpuBlockColdState();
             ApplyGpuBlockIndicator();
@@ -93,25 +84,6 @@ public partial class MainWindow : Window
         };
 
         Platform.Linux.PlasmaPanels.Watch(this, () => WindowPositioner.BottomRight(this));
-
-        // ASUS mice: show a button per connected mouse, update on hot-plug,
-        // refresh battery readings whenever the window regains focus.
-        // Headsets and keyboards also update when they get ready or read their battery.
-        Peripherals.PeripheralsProvider.DeviceChanged += () =>
-            Avalonia.Threading.Dispatcher.UIThread.Post(VisualizePeripherals);
-        Peripherals.Headset.HeadsetList.Changed += () =>
-            Avalonia.Threading.Dispatcher.UIThread.Post(VisualizePeripherals);
-        Peripherals.Headset.HeadsetList.Updated += () =>
-            Avalonia.Threading.Dispatcher.UIThread.Post(VisualizePeripherals);
-        Peripherals.Keyboard.KeyboardList.Changed += () =>
-            Avalonia.Threading.Dispatcher.UIThread.Post(VisualizePeripherals);
-        Peripherals.Keyboard.KeyboardList.Updated += () =>
-            Avalonia.Threading.Dispatcher.UIThread.Post(VisualizePeripherals);
-        Activated += (_, _) => Task.Run(() =>
-        {
-            Peripherals.PeripheralsProvider.RefreshBatteryForAllDevices();
-            Avalonia.Threading.Dispatcher.UIThread.Post(VisualizePeripherals);
-        });
 
         // Start sensor refresh + populate UI on every show. Opened fires on the
         // first show AND on Show() after a Hide(), unlike Loaded which fires
@@ -149,11 +121,8 @@ public partial class MainWindow : Window
         ApplyLabels();
         RefreshFnLockButton();
         RefreshAudioToggle();
-        RefreshAnimeMatrix();
-        RefreshSlash();
         RefreshSensorData();
 
-        VisualizePeripherals();
 
         // OSK header button: touch-first devices in desktop sessions only.
         // Game mode has Steam's overlay keyboard; desktops use the tray item.
@@ -175,120 +144,8 @@ public partial class MainWindow : Window
 
     // Peripherals (ASUS + Logitech mice, ASUS headsets and keyboards)
 
-    /// <summary>One button per connected mouse, headset or keyboard (up to 3). Text only:
-    /// display name plus battery state. The whole panel is hidden when
-    /// no device is connected so the main window stays compact.</summary>
-    public void VisualizePeripherals()
-    {
-        var devices = Peripherals.PeripheralsProvider.SnapshotDevices();
-        var buttons = new[] { buttonPeripheral1, buttonPeripheral2, buttonPeripheral3 };
-        var labels = new[] { labelPeripheral1, labelPeripheral2, labelPeripheral3 };
 
-        // A plugged receiver with no device shown here: offer pairing.
-        bool showReceivers = !Peripherals.PeripheralsProvider.LogitechDisabled
-            && Peripherals.PeripheralsProvider.ReceiverPlugged
-            && !devices.Any(m => m is Peripherals.Logitech.LogitechReceiverMouse);
-        buttonReceivers.IsVisible = showReceivers;
 
-        bool shouldShow = devices.Count > 0 || showReceivers;
-        bool changed = panelPeripherals.IsVisible != shouldShow;
-        panelPeripherals.IsVisible = shouldShow;
-
-        if (shouldShow)
-        {
-            for (int i = 0; i < buttons.Length; i++)
-            {
-                if (i >= devices.Count)
-                {
-                    buttons[i].IsVisible = false;
-                    continue;
-                }
-
-                var device = devices[i];
-                string text = device.GetDisplayName();
-                if (device.IsDeviceReady && device.HasBattery() && device.Battery >= 0)
-                    text += device.Charging ? $"  {device.Battery}% +" : $"  {device.Battery}%";
-
-                labels[i].Text = text;
-                buttons[i].IsVisible = true;
-            }
-        }
-
-        if (changed && _layoutReady)
-        {
-            Height = double.NaN;
-            SizeToContent = SizeToContent.Manual;
-            SizeToContent = SizeToContent.Height;
-            Dispatcher.UIThread.Post(
-                () => WindowPositioner.BottomRight(this),
-                DispatcherPriority.Loaded);
-        }
-    }
-
-    private MouseWindow? _mouseWindow;
-    private HeadsetWindow? _headsetWindow;
-    private KeyboardWindow? _keyboardWindow;
-
-    private void ButtonReceivers_Click(object? sender, RoutedEventArgs e) => ReceiverWindow.ShowOrActivate();
-
-    private void ButtonPeripheral_Click(object? sender, RoutedEventArgs e)
-    {
-        int index = 0;
-        if (sender == buttonPeripheral2)
-            index = 1;
-        if (sender == buttonPeripheral3)
-            index = 2;
-
-        var devices = Peripherals.PeripheralsProvider.SnapshotDevices();
-        if (index < devices.Count && devices[index] is Peripherals.Headset.AsusHeadset headset)
-        {
-            if (_headsetWindow != null && _headsetWindow.IsVisible)
-            {
-                _headsetWindow.Close();
-                _headsetWindow = null;
-                return;
-            }
-            if (!headset.IsDeviceReady)
-                return;
-            _headsetWindow = new HeadsetWindow(headset);
-            if (Helpers.AppConfig.Is("topmost"))
-                _headsetWindow.Topmost = true;
-            WindowPositioner.LeftOf(_headsetWindow, this);
-            _headsetWindow.Show();
-            return;
-        }
-        var device = index < devices.Count ? devices[index] : null;
-
-        if (device is Peripherals.Keyboard.AsusKeyboard keyboard)
-        {
-            if (_keyboardWindow != null && _keyboardWindow.IsVisible)
-            {
-                _keyboardWindow.Close();
-                _keyboardWindow = null;
-                return;
-            }
-            _keyboardWindow = new KeyboardWindow(keyboard);
-            if (Helpers.AppConfig.Is("topmost"))
-                _keyboardWindow.Topmost = true;
-            WindowPositioner.CenterOfMainWindowOrPrimaryMonitor(_keyboardWindow);
-            _keyboardWindow.Show();
-            return;
-        }
-
-        var mouse = device as Peripherals.IMousePeripheral;
-        if (_mouseWindow != null && _mouseWindow.IsVisible)
-        {
-            _mouseWindow.Close();
-            _mouseWindow = null;
-            return;
-        }
-
-        _mouseWindow = new MouseWindow(mouse);
-        if (Helpers.AppConfig.Is("topmost"))
-            _mouseWindow.Topmost = true;
-        WindowPositioner.CenterOfMainWindowOrPrimaryMonitor(_mouseWindow);
-        _mouseWindow.Show();
-    }
 
     private DevWindowsWindow? _devWindowsWindow;
     private DevPanelsWindow? _devPanelsWindow;
@@ -328,17 +185,6 @@ public partial class MainWindow : Window
 
         ToolTip.SetTip(buttonOsk, Labels.Get("osk_tray_label"));
 
-        // Lenovo: the power button LED mirrors the firmware thermal mode -
-        // surface the color mapping as tooltips for discoverability.
-        if (Helpers.AppConfig.IsLenovoDevice())
-        {
-            ToolTip.SetTip(buttonSilent, "Quiet - power button LED: blue");
-            ToolTip.SetTip(buttonBalanced, "Balanced - power button LED: white");
-            ToolTip.SetTip(buttonTurbo,
-                Helpers.AppConfig.GetString("platform_profile_1", "") == Platform.Linux.Lenovo.LenovoDetection.ExtremeProfile()
-                    ? "Extreme (max-power) - power button LED: purple"
-                    : "Performance - power button LED: red");
-        }
         SetButtonText(buttonFans, Labels.Get("fans_power"));
         SetButtonText(buttonEco, Labels.Get("gpu_eco"));
         SetButtonText(buttonStandard, Labels.Get("gpu_standard"));
@@ -1444,18 +1290,6 @@ public partial class MainWindow : Window
         RefreshAuraCombos();
         UpdateColorButtons();
 
-        // A Spectrum keyboard can change its effect with its own keys: show
-        // the effect it runs on each refresh, as LLT does on each page show.
-        if (_auraInitialized && IsLenovoRgb)
-            Task.Run(() =>
-            {
-                if (USB.LenovoRgb.Reload())
-                    Dispatcher.UIThread.Post(() =>
-                    {
-                        RefreshAuraCombos();
-                        UpdateColorButtons();
-                    });
-            });
     }
 
     /// <summary>
@@ -1465,28 +1299,8 @@ public partial class MainWindow : Window
     public static bool InitAuraHardware()
     {
         if (_auraHardwareInitialized)
-            return Helpers.AppConfig.IsLenovoDevice() ? USB.LenovoRgb.IsAvailable() : Aura.IsAvailable();
+            return Aura.IsAvailable();
         _auraHardwareInitialized = true;
-
-        if (Helpers.AppConfig.IsLenovoDevice())
-        {
-            if (!USB.LenovoRgb.IsAvailable())
-            {
-                Helpers.Logger.WriteLine("No Lenovo RGB HID device found - RGB controls hidden");
-                return false;
-            }
-            Helpers.Logger.WriteLine($"Lenovo RGB keyboard found ({USB.LenovoRgb.Kind}) - initializing RGB controls");
-            USB.LenovoRgb.Init();
-            // Init() runs Apply() on a 4-zone keyboard; IsAvailable() now
-            // reflects whether the firmware accepted the write. False on SKUs
-            // that detect but reject SetFeature.
-            if (!USB.LenovoRgb.IsAvailable())
-            {
-                Helpers.Logger.WriteLine("Lenovo RGB apply failed - RGB controls hidden");
-                return false;
-            }
-            return true;
-        }
 
         if (!Aura.IsAvailable())
         {
@@ -1501,13 +1315,6 @@ public partial class MainWindow : Window
         // the handshake before they respond to any RGB commands.
         // Upstream G-Helper's Aura.Init() does this in InputDispatcher.AutoKeyboard().
         Aura.Init();
-
-        // Initialize the slash LED bar (A-cover) if this is a slash model.
-        // Slash uses the same HID bus but a different command protocol (0xD2-D8
-        // family vs AURA's 0xB3-B5). Safe to call on non-slash models (no-op).
-        // A main window Slash mode other than Extra is applied by AniMatrixControl.
-        if (Helpers.AppConfig.Get("matrix_running", 0) == 0)
-            Slash.Init();
 
         // Load saved values into static fields BEFORE applying to hardware
         Aura.Mode = (AuraMode)Helpers.AppConfig.Get("aura_mode");
@@ -1525,10 +1332,6 @@ public partial class MainWindow : Window
 
         return true;
     }
-
-    /// <summary>True when the RGB panel drives the Lenovo ITE backend
-    /// (LenovoRgb) instead of ASUS Aura.</summary>
-    private bool IsLenovoRgb => Helpers.AppConfig.IsLenovoDevice() && USB.LenovoRgb.IsAvailable();
 
     private void InitAura()
     {
@@ -1549,14 +1352,6 @@ public partial class MainWindow : Window
         panelAura.IsVisible = hasAura || Helpers.AppConfig.Is("show_aura_dev");
         if (!hasAura)
             return;
-
-        if (IsLenovoRgb)
-        {
-            InitLenovoRgbCombos();
-            _auraInitialized = true;
-            UpdateColorButtons();
-            return;
-        }
 
         _auraInitialized = true;
 
@@ -1603,18 +1398,6 @@ public partial class MainWindow : Window
 
     private void UpdateColorButtons()
     {
-        if (IsLenovoRgb)
-        {
-            buttonColor1.Background = new SolidColorBrush(
-                Color.FromRgb(USB.LenovoRgb.ColorR, USB.LenovoRgb.ColorG, USB.LenovoRgb.ColorB));
-            buttonColor2.Background = new SolidColorBrush(
-                Color.FromRgb(USB.LenovoRgb.Color2R, USB.LenovoRgb.Color2G, USB.LenovoRgb.Color2B));
-            buttonColor1.IsVisible = USB.LenovoRgb.UsesColor();
-            buttonColor2.IsVisible = USB.LenovoRgb.HasSecondColor();
-            comboAuraSpeed.IsVisible = USB.LenovoRgb.UsesSpeed();
-            return;
-        }
-
         buttonColor1.Background = new SolidColorBrush(
             Color.FromRgb(Aura.ColorR, Aura.ColorG, Aura.ColorB));
         buttonColor2.Background = new SolidColorBrush(
@@ -1632,53 +1415,14 @@ public partial class MainWindow : Window
         // dropdown; diverges from upstream which always shows speed.
         comboAuraSpeed.IsVisible = Aura.UsesSpeed();
 
-        // The key editor belongs to the Custom mode; it closes when the mode changes, also by hotkey.
-        if (Aura.Mode != AuraMode.Custom)
-            _auraKeysWindow?.Close();
     }
 
-    /// <summary>Populate the mode/speed combos from the Lenovo RGB backend.</summary>
-    private void InitLenovoRgbCombos()
-    {
-        _suppressAuraEvents = true;
-
-        comboAuraMode.Items.Clear();
-        int selectedIdx = 0, idx = 0;
-        foreach (var kv in USB.LenovoRgb.GetModes())
-        {
-            comboAuraMode.Items.Add(new ComboBoxItem { Content = kv.Value, Tag = kv.Key });
-            if (kv.Key == USB.LenovoRgb.ModeId)
-                selectedIdx = idx;
-            idx++;
-        }
-        comboAuraMode.SelectedIndex = selectedIdx;
-
-        comboAuraSpeed.Items.Clear();
-        selectedIdx = 0;
-        idx = 0;
-        foreach (var kv in USB.LenovoRgb.GetSpeeds())
-        {
-            comboAuraSpeed.Items.Add(new ComboBoxItem { Content = kv.Value, Tag = kv.Key });
-            if (kv.Key == USB.LenovoRgb.Speed)
-                selectedIdx = idx;
-            idx++;
-        }
-        comboAuraSpeed.SelectedIndex = selectedIdx;
-
-        _suppressAuraEvents = false;
-    }
 
     /// <summary>Rebuild Aura mode/speed combo items with current language strings.</summary>
     private void RefreshAuraCombos()
     {
         if (!_auraInitialized)
             return;
-
-        if (IsLenovoRgb)
-        {
-            InitLenovoRgbCombos();
-            return;
-        }
 
         _suppressAuraEvents = true;
 
@@ -1718,14 +1462,6 @@ public partial class MainWindow : Window
             return;
         if (comboAuraMode.SelectedItem is ComboBoxItem item && item.Tag is int modeVal)
         {
-            if (IsLenovoRgb)
-            {
-                Helpers.Logger.WriteLine($"Lenovo RGB mode changed -> {item.Content}");
-                USB.LenovoRgb.SetMode(modeVal);
-                UpdateColorButtons();
-                ApplyAuraAsync();
-                return;
-            }
             Helpers.Logger.WriteLine($"AURA mode changed → {(AuraMode)modeVal}");
             Helpers.AppConfig.Set("aura_mode", modeVal);
             Aura.Mode = (AuraMode)modeVal;
@@ -1740,13 +1476,6 @@ public partial class MainWindow : Window
             return;
         if (comboAuraSpeed.SelectedItem is ComboBoxItem item && item.Tag is int speedVal)
         {
-            if (IsLenovoRgb)
-            {
-                Helpers.AppConfig.Set("lenovo_rgb_speed", speedVal);
-                USB.LenovoRgb.Speed = speedVal;
-                ApplyAuraAsync();
-                return;
-            }
             Helpers.AppConfig.Set("aura_speed", speedVal);
             Aura.Speed = (AuraSpeed)speedVal;
             ApplyAuraAsync();
@@ -1755,27 +1484,6 @@ public partial class MainWindow : Window
 
     private void ButtonColor1_Click(object? sender, RoutedEventArgs e)
     {
-        if (IsLenovoRgb)
-        {
-            ShowColorPicker("lenovo_rgb_color", USB.LenovoRgb.ColorR, USB.LenovoRgb.ColorG, USB.LenovoRgb.ColorB, (r, g, b) =>
-            {
-                USB.LenovoRgb.ColorR = r;
-                USB.LenovoRgb.ColorG = g;
-                USB.LenovoRgb.ColorB = b;
-                Helpers.AppConfig.Set("lenovo_rgb_color", USB.LenovoRgb.GetColorArgb());
-                UpdateColorButtons();
-                ApplyAuraAsync();
-            });
-            return;
-        }
-
-        // Custom mode: the color button opens the key editor.
-        if (Aura.Mode == AuraMode.Custom)
-        {
-            ToggleAuraKeys();
-            return;
-        }
-
         ShowColorPicker("aura_color", Aura.ColorR, Aura.ColorG, Aura.ColorB, (r, g, b) =>
         {
             Aura.ColorR = r;
@@ -1787,39 +1495,9 @@ public partial class MainWindow : Window
         });
     }
 
-    private AuraKeysWindow? _auraKeysWindow;
-
-    private void ToggleAuraKeys()
-    {
-        if (_auraKeysWindow is { IsVisible: true })
-        {
-            _auraKeysWindow.Close();
-            _auraKeysWindow = null;
-            return;
-        }
-        _auraKeysWindow = new AuraKeysWindow();
-        if (Helpers.AppConfig.Is("topmost"))
-            _auraKeysWindow.Topmost = true;
-        WindowPositioner.CenterOfMainWindowOrPrimaryMonitor(_auraKeysWindow);
-        _auraKeysWindow.Show();
-    }
 
     private void ButtonColor2_Click(object? sender, RoutedEventArgs e)
     {
-        if (IsLenovoRgb)
-        {
-            ShowColorPicker("lenovo_rgb_color2", USB.LenovoRgb.Color2R, USB.LenovoRgb.Color2G, USB.LenovoRgb.Color2B, (r, g, b) =>
-            {
-                USB.LenovoRgb.Color2R = r;
-                USB.LenovoRgb.Color2G = g;
-                USB.LenovoRgb.Color2B = b;
-                Helpers.AppConfig.Set("lenovo_rgb_color2", USB.LenovoRgb.GetColor2Argb());
-                UpdateColorButtons();
-                ApplyAuraAsync();
-            });
-            return;
-        }
-
         ShowColorPicker("aura_color2", Aura.Color2R, Aura.Color2G, Aura.Color2B, (r, g, b) =>
         {
             Aura.Color2R = r;
@@ -1840,22 +1518,17 @@ public partial class MainWindow : Window
     /// </summary>
     private void ShowColorPicker(string configKey, byte initR, byte initG, byte initB, Action<byte, byte, byte> onColorSet)
     {
-        bool allowRandom = configKey == "aura_color" && Aura.HasRandomColor()
-            || configKey == "lenovo_rgb_color" && USB.LenovoRgb.HasRandomColor();
+        bool allowRandom = configKey == "aura_color" && Aura.HasRandomColor();
         ColorPicker.Show(this, initR, initG, initB, onColorSet, allowRandom);
     }
 
     private void ApplyAuraAsync()
     {
-        bool lenovo = IsLenovoRgb;
         Task.Run(() =>
         {
             try
             {
-                if (lenovo)
-                    USB.LenovoRgb.Apply();
-                else
-                    Aura.ApplyAura();
+                Aura.ApplyAura();
             }
             catch (Exception ex)
             {
@@ -1889,109 +1562,11 @@ public partial class MainWindow : Window
 
     // AnimeMatrix / Slash LED
 
-    /// <summary>
-    /// Show the AnimeMatrix panel if a device is detected or the dev
-    /// checkbox (<c>show_anime_matrix_dev</c>) is enabled.
-    /// </summary>
-    public void RefreshAnimeMatrix()
-    {
-        bool devMode = Helpers.AppConfig.Is("show_anime_matrix_dev");
-        bool hasDevice = App.AnimeMatrix?.deviceMatrix is not null;
-        bool show = devMode || hasDevice || Helpers.AppConfig.IsAnimeMatrix();
 
-        panelAnimeMatrix.IsVisible = show;
 
-        if (!show)
-            return;
 
-        // Sync combos to saved config
-        int mode = Helpers.AppConfig.Get("matrix_running", 0);
-        if (mode >= 0 && mode < comboMatrixMode.ItemCount)
-            comboMatrixMode.SelectedIndex = mode;
 
-        int bright = Helpers.AppConfig.Get("matrix_brightness", 2);
-        if (bright >= 0 && bright < comboMatrixBrightness.ItemCount)
-            comboMatrixBrightness.SelectedIndex = bright;
-    }
 
-    /// <summary>
-    /// Show the Slash Lighting panel on Slash models or when the dev
-    /// checkbox (<c>show_slash_dev</c>) is enabled. Its combos set the same
-    /// matrix_running and matrix_brightness as the AnimeMatrix panel.
-    /// </summary>
-    public void RefreshSlash()
-    {
-        bool show = Helpers.AppConfig.IsSlash() || Helpers.AppConfig.Is("show_slash_dev");
-
-        panelSlash.IsVisible = show;
-
-        if (!show)
-            return;
-
-        if (comboSlashMode.ItemCount == 1)
-            foreach (var slashMode in Slash.PanelModes)
-                comboSlashMode.Items.Add(Slash.ModeName(slashMode));
-
-        int mode = Helpers.AppConfig.Get("matrix_running", 0);
-        if (mode >= 0 && mode < comboSlashMode.ItemCount)
-            comboSlashMode.SelectedIndex = mode;
-
-        // With Extra (item 0) the Extra window sets the brightness.
-        comboSlashBrightness.IsEnabled = comboSlashMode.SelectedIndex != 0;
-
-        // AniMatrixControl.SetSlash reads 0 (Off) when the key is not set.
-        int bright = Helpers.AppConfig.Get("matrix_brightness", 0);
-        if (bright >= 0 && bright < comboSlashBrightness.ItemCount)
-            comboSlashBrightness.SelectedIndex = bright;
-    }
-
-    private void ComboMatrixMode_SelectionChanged(object? sender, Avalonia.Controls.SelectionChangedEventArgs e)
-    {
-        if (!_layoutReady)
-            return;
-        int mode = ((ComboBox)sender!).SelectedIndex;
-        Helpers.AppConfig.Set("matrix_running", mode);
-        App.AnimeMatrix?.SetDevice();
-        if (sender == comboSlashMode)
-            comboSlashBrightness.IsEnabled = mode != 0;
-        else if (_matrixWindow?.IsVisible == true)
-            _matrixWindow.RefreshMode();
-        else if (mode == AnimeMatrix.AniMatrixControl.ModeText)
-            ButtonMatrixSettings_Click(sender, new RoutedEventArgs());
-    }
-
-    private void ComboMatrixBrightness_SelectionChanged(object? sender, Avalonia.Controls.SelectionChangedEventArgs e)
-    {
-        if (!_layoutReady)
-            return;
-        int bright = ((ComboBox)sender!).SelectedIndex;
-        Helpers.AppConfig.Set("matrix_brightness", bright);
-        App.AnimeMatrix?.SetDevice();
-    }
-
-    private void ButtonSlashSettings_Click(object? sender, RoutedEventArgs e)
-    {
-        ButtonExtra_Click(sender, e);
-        _extraWindow?.ShowSlashSettings();
-    }
-
-    private MatrixWindow? _matrixWindow;
-
-    private void ButtonMatrixSettings_Click(object? sender, RoutedEventArgs e)
-    {
-        if (_matrixWindow == null || !_matrixWindow.IsVisible)
-        {
-            _matrixWindow = new MatrixWindow();
-            if (Helpers.AppConfig.Is("topmost"))
-                _matrixWindow.Topmost = true;
-            WindowPositioner.CenterOfMainWindowOrPrimaryMonitor(_matrixWindow);
-            _matrixWindow.Show();
-        }
-        else
-        {
-            _matrixWindow.Activate();
-        }
-    }
 
     // Battery
 
@@ -2179,15 +1754,7 @@ public partial class MainWindow : Window
         labelSysKernel.Text = Labels.Format("kernel_prefix", sys.GetKernelVersion());
 
         bool wmiLoaded = sys.IsPlatformDriverLoaded();
-        if (Helpers.AppConfig.IsLenovoDevice())
-        {
-            var (driver, loaded) = Platform.Linux.Lenovo.LenovoDetection.PlatformDriver();
-            labelSysWmi.Text = $"{driver}: {(loaded ? "loaded" : "not loaded")}";
-        }
-        else
-        {
-            labelSysWmi.Text = wmiLoaded ? Labels.Get("asus_wmi_loaded") : Labels.Get("asus_wmi_not_loaded");
-        }
+        labelSysWmi.Text = wmiLoaded ? Labels.Get("asus_wmi_loaded") : Labels.Get("asus_wmi_not_loaded");
 
         var features = new List<string>();
         var wmi = App.Wmi;
@@ -2509,7 +2076,6 @@ public partial class MainWindow : Window
         ("fans", buttonFans, ButtonFans_Click),
         ("extra", buttonExtra, ButtonExtra_Click),
         ("updates", buttonUpdates, ButtonUpdates_Click),
-        ("matrix", buttonMatrixSettings, ButtonMatrixSettings_Click),
         ("speech", buttonAsr, ButtonAsr_Click),
         ("audio", buttonAudio, ButtonAudio_Click),
     ];

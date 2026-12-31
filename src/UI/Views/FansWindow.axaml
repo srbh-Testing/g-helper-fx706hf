@@ -485,16 +485,6 @@
             </Grid>
 
             <!-- MANUAL FAN SPEED (Lenovo lenovo_wmi_other hwmon, kernel 7.0+) -->
-            <Border Grid.Row="1" x:Name="panelLenovoFanTarget" Classes="panel"
-                    Margin="10,5,10,10" IsVisible="False" VerticalAlignment="Top">
-                <StackPanel x:Name="stackLenovoFanTarget">
-                    <TextBlock x:Name="headerLenovoFanTarget" Classes="header"
-                               Text="Manual fan speed" Margin="0,0,0,4" />
-                    <TextBlock x:Name="labelLenovoFanTargetHint" Classes="label-dim"
-                               Text="Fixed fan RPM via the firmware's fan-target interface. Leftmost position returns the fan to automatic EC control. Targets reset to automatic on reboot."
-                               FontSize="10" Margin="0,0,0,6" TextWrapping="Wrap" />
-                </StackPanel>
-            </Border>
 
             <!-- FAN HYSTERESIS (raw WMI only) -->
             <Border Grid.Row="2" x:Name="panelHysteresis" Classes="panel"

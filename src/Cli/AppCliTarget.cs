@@ -133,34 +133,22 @@ internal sealed class AppCliTarget : ICliTarget
     });
 
     public IReadOnlyList<string> AuraModes => Ui(() =>
-        USB.LenovoRgb.IsAvailable() ? USB.LenovoRgb.GetModes().Values.Select(CliDispatcher.Slug).ToList()
-        : USB.Aura.IsAvailable() ? USB.Aura.GetModes().Keys.Select(m => CliDispatcher.Slug(m.ToString())).ToList()
+        USB.Aura.IsAvailable() ? USB.Aura.GetModes().Keys.Select(m => CliDispatcher.Slug(m.ToString())).ToList()
         : []);
 
     public string? Aura => Ui(() =>
-        USB.LenovoRgb.IsAvailable() ? CliDispatcher.Slug(USB.LenovoRgb.GetModes().GetValueOrDefault(USB.LenovoRgb.ModeId, ""))
-        : USB.Aura.IsAvailable() ? CliDispatcher.Slug(((USB.AuraMode)AppConfig.Get("aura_mode")).ToString())
+        USB.Aura.IsAvailable() ? CliDispatcher.Slug(((USB.AuraMode)AppConfig.Get("aura_mode")).ToString())
         : null);
 
     public void SetAura(string mode)
     {
-        bool lenovo = Ui(() =>
+        Ui(() =>
         {
-            if (USB.LenovoRgb.IsAvailable())
-            {
-                USB.LenovoRgb.SetMode(USB.LenovoRgb.GetModes().First(m => CliDispatcher.Slug(m.Value) == mode).Key);
-                return true;
-            }
             var aura = USB.Aura.GetModes().Keys.First(m => CliDispatcher.Slug(m.ToString()) == mode);
             AppConfig.Set("aura_mode", (int)aura);
             USB.Aura.Mode = aura;
-            return false;
         });
-        // The lighting combo applies off the UI thread too.
-        if (lenovo)
-            USB.LenovoRgb.Apply();
-        else
-            USB.Aura.ApplyAura();
+        USB.Aura.ApplyAura();
         Ui(() => App.MainWindowInstance?.RefreshKeyboard());
     }
 

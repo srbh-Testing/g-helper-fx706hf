@@ -322,71 +322,6 @@
                     </Button>
                 </Grid>
             </Border>
-            <Border x:Name="panelAnimeMatrix" Classes="panel" IsVisible="False">
-                <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto" Margin="2,0,2,0">
-                    <ctrl:Icon Grid.Column="0" IconName="cyclone" Width="18" Height="18"
-                               VerticalAlignment="Center" Margin="0,0,8,0" />
-                    <TextBlock Grid.Column="1" x:Name="labelAnimeMatrix" Classes="header"
-                               Text="AnimeMatrix"
-                               VerticalAlignment="Center" />
-                    <ComboBox Grid.Column="2" x:Name="comboMatrixMode"
-                              MinWidth="110" SelectedIndex="0" Margin="0,0,4,0"
-                              SelectionChanged="ComboMatrixMode_SelectionChanged">
-                        <ComboBoxItem Content="Off" />
-                        <ComboBoxItem Content="Builtin 1" />
-                        <ComboBoxItem Content="Builtin 2" />
-                        <ComboBoxItem Content="Picture/GIF" />
-                        <ComboBoxItem Content="Clock" />
-                        <ComboBoxItem Content="Audio" />
-                        <ComboBoxItem Content="{i18n:Label matrix_text}" />
-                    </ComboBox>
-                    <ComboBox Grid.Column="3" x:Name="comboMatrixBrightness"
-                              MinWidth="90" SelectedIndex="2" Margin="0,0,4,0"
-                              SelectionChanged="ComboMatrixBrightness_SelectionChanged">
-                        <ComboBoxItem Content="Off" />
-                        <ComboBoxItem Content="Dim" />
-                        <ComboBoxItem Content="Medium" />
-                        <ComboBoxItem Content="Full" />
-                    </ComboBox>
-                    <Button Grid.Column="4" x:Name="buttonMatrixSettings" Classes="ghelper"
-                            Click="ButtonMatrixSettings_Click"
-                            Padding="8,0" MinWidth="36"
-                            Height="{Binding #comboMatrixMode.Bounds.Height}"
-                            VerticalAlignment="Center">
-                        <ctrl:Icon IconName="gear" Width="14" Height="14"
-                                   VerticalAlignment="Center" />
-                    </Button>
-                </Grid>
-            </Border>
-            <Border x:Name="panelSlash" Classes="panel" IsVisible="False">
-                <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto" Margin="2,0,2,0">
-                    <ctrl:Icon Grid.Column="0" IconName="slash" Width="18" Height="18"
-                               VerticalAlignment="Center" Margin="0,0,8,0" />
-                    <TextBlock Grid.Column="1" Classes="header" Text="{i18n:Label slash_header}"
-                               VerticalAlignment="Center" />
-                    <ComboBox Grid.Column="2" x:Name="comboSlashMode"
-                              MinWidth="110" SelectedIndex="0" Margin="0,0,4,0"
-                              SelectionChanged="ComboMatrixMode_SelectionChanged">
-                        <ComboBoxItem Content="{i18n:Label extra}" />
-                    </ComboBox>
-                    <ComboBox Grid.Column="3" x:Name="comboSlashBrightness"
-                              MinWidth="90" SelectedIndex="0" Margin="0,0,4,0"
-                              SelectionChanged="ComboMatrixBrightness_SelectionChanged">
-                        <ComboBoxItem Content="{i18n:Label backlight_off}" />
-                        <ComboBoxItem Content="{i18n:Label backlight_low}" />
-                        <ComboBoxItem Content="{i18n:Label backlight_medium}" />
-                        <ComboBoxItem Content="{i18n:Label backlight_high}" />
-                    </ComboBox>
-                    <Button Grid.Column="4" x:Name="buttonSlashSettings" Classes="ghelper"
-                            Click="ButtonSlashSettings_Click"
-                            Padding="8,0" MinWidth="36"
-                            Height="{Binding #comboSlashMode.Bounds.Height}"
-                            VerticalAlignment="Center">
-                        <ctrl:Icon IconName="gear" Width="14" Height="14"
-                                   VerticalAlignment="Center" />
-                    </Button>
-                </Grid>
-            </Border>
 
             <!-- BATTERY SECTION -->
             <Border Classes="panel">
@@ -457,44 +392,6 @@
             <!-- PERIPHERALS (ASUS + Logitech mice, shown when connected).
                  Header sits inline with the device buttons; buttons wrap to
                  a new line when they no longer fit beside the header. -->
-            <Border x:Name="panelPeripherals" Classes="panel" IsVisible="False">
-                <Grid ColumnDefinitions="Auto,*">
-                    <TextBlock Grid.Column="0" x:Name="labelPeripherals" Classes="header"
-                               Text="{i18n:Label peripherals_header}"
-                               VerticalAlignment="Center" Margin="0,0,10,0" />
-                    <WrapPanel Grid.Column="1" Orientation="Horizontal"
-                               HorizontalAlignment="Right" VerticalAlignment="Center">
-                        <Button x:Name="buttonPeripheral1" Classes="ghelper" IsVisible="False"
-                                HorizontalAlignment="Left" Margin="4,2,0,2" Padding="10,0" Height="26"
-                                Click="ButtonPeripheral_Click">
-                            <TextBlock x:Name="labelPeripheral1" Text=""
-                                       FontSize="11" TextTrimming="CharacterEllipsis"
-                                       VerticalAlignment="Center" />
-                        </Button>
-                        <Button x:Name="buttonPeripheral2" Classes="ghelper" IsVisible="False"
-                                HorizontalAlignment="Left" Margin="4,2,0,2" Padding="10,0" Height="26"
-                                Click="ButtonPeripheral_Click">
-                            <TextBlock x:Name="labelPeripheral2" Text=""
-                                       FontSize="11" TextTrimming="CharacterEllipsis"
-                                       VerticalAlignment="Center" />
-                        </Button>
-                        <Button x:Name="buttonPeripheral3" Classes="ghelper" IsVisible="False"
-                                HorizontalAlignment="Left" Margin="4,2,0,2" Padding="10,0" Height="26"
-                                Click="ButtonPeripheral_Click">
-                            <TextBlock x:Name="labelPeripheral3" Text=""
-                                       FontSize="11" TextTrimming="CharacterEllipsis"
-                                       VerticalAlignment="Center" />
-                        </Button>
-                        <Button x:Name="buttonReceivers" Classes="ghelper" IsVisible="False"
-                                HorizontalAlignment="Left" Margin="4,2,0,2" Padding="10,0" Height="26"
-                                Click="ButtonReceivers_Click">
-                            <TextBlock x:Name="labelReceivers" Text="{i18n:Label receivers_open}"
-                                       FontSize="11" TextTrimming="CharacterEllipsis"
-                                       VerticalAlignment="Center" />
-                        </Button>
-                    </WrapPanel>
-                </Grid>
-            </Border>
 
             <!-- FOOTER -->
             <Border Classes="panel" Margin="3,4,3,3">

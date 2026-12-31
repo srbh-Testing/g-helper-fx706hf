@@ -264,21 +264,7 @@ public static class InputDispatcher
                 break;
 
             case "aura":
-                string modeName;
-                if (USB.LenovoRgb.IsAvailable())
-                {
-                    // Cycle the Lenovo RGB modes in declared order.
-                    var modes = new List<int>(USB.LenovoRgb.GetModes().Keys);
-                    int cur = modes.IndexOf(USB.LenovoRgb.ModeId);
-                    int next = modes[(cur + 1 + modes.Count) % modes.Count];
-                    USB.LenovoRgb.SetMode(next);
-                    USB.LenovoRgb.Apply();
-                    modeName = USB.LenovoRgb.GetModes()[next];
-                }
-                else
-                {
-                    modeName = USB.Aura.CycleAuraMode();
-                }
+                string modeName = USB.Aura.CycleAuraMode();
                 App.System?.ShowNotification(Labels.Get("aura"), modeName, "preferences-desktop-color");
                 // Refresh main window keyboard section if visible
                 Avalonia.Threading.Dispatcher.UIThread.Post(() =>

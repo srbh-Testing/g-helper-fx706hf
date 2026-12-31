@@ -38,8 +38,6 @@ public static class Diagnostics
         // Module Backend (asus-nb-wmi vs asus-armoury)
         AppendModuleBackend(sb);
 
-        // Lenovo platform state (only emitted on Lenovo hardware)
-        AppendLenovoState(sb);
 
         // CS35L56 soft volume (only emitted on laptops it applies to)
         AppendSpeakers(sb);
@@ -270,122 +268,6 @@ public static class Diagnostics
         sb.AppendLine();
     }
 
-    private static void AppendLenovoState(StringBuilder sb)
-    {
-        if (!AppConfig.IsLenovoDevice())
-            return;
-
-        sb.AppendLine("--- Lenovo Platform ---");
-        sb.AppendLine($"  Vendor: {AppConfig.GetDmiVendor()}");
-        sb.AppendLine($"  BIOS prefix: {Platform.Linux.Lenovo.LenovoDetection.BiosPrefix()}");
-
-        var (driver, loaded) = Platform.Linux.Lenovo.LenovoDetection.PlatformDriver();
-        sb.AppendLine($"  Driver: {driver} ({(loaded ? "loaded" : "not loaded")})");
-        sb.AppendLine($"  ideapad device: {Platform.Linux.Lenovo.LenovoSysfs.IdeapadDevice() ?? "none"}");
-
-        string? profile = Platform.Linux.SysfsHelper.ReadAttribute(Platform.Linux.SysfsHelper.PlatformProfile);
-        string? choices = Platform.Linux.SysfsHelper.ReadAttribute(Platform.Linux.SysfsHelper.PlatformProfileChoices);
-        sb.AppendLine($"  platform_profile: {profile ?? "n/a"} (choices: {choices ?? "n/a"})");
-
-        foreach (var attr in new[] { "fan_mode", "conservation_mode", "fn_lock", "usb_charging", "camera_power" })
-        {
-            var path = Platform.Linux.Lenovo.LenovoSysfs.IdeapadAttr(attr);
-            sb.AppendLine($"  ideapad {attr}: {(path != null ? Platform.Linux.SysfsHelper.ReadAttribute(path) ?? "?" : "n/a")}");
-        }
-
-        var fwAttrs = Platform.Linux.Lenovo.LenovoSysfs.FirmwareAttributesDir();
-        sb.AppendLine($"  lenovo-wmi-other attributes: {fwAttrs ?? "none"}");
-        if (fwAttrs != null)
-        {
-            foreach (var name in new[] { "ppt_pl1_spl", "ppt_pl2_sppt", "ppt_pl3_fppt" })
-            {
-                var path = Platform.Linux.Lenovo.LenovoSysfs.FirmwareAttrCurrentValue(name);
-                sb.AppendLine($"    {name}: {(path != null ? Platform.Linux.SysfsHelper.ReadAttribute(path) ?? "?" : "n/a")}");
-            }
-        }
-
-        sb.AppendLine($"  fan hwmon: {Platform.Linux.Lenovo.LenovoSysfs.FanHwmon() ?? "none"}");
-        sb.AppendLine($"  kbd backlight LED: {Platform.Linux.Lenovo.LenovoSysfs.KbdBacklightLed() ?? "none"}");
-
-        var chargeTypes = Platform.Linux.Lenovo.LenovoSysfs.BatteryChargeTypes();
-        sb.AppendLine($"  battery charge_types: {(chargeTypes != null ? Platform.Linux.SysfsHelper.ReadAttribute(chargeTypes) ?? "?" : "n/a")}");
-
-        // Generation capability note (BIOS-prefix table from LenovoLegionLinux research)
-        var note = Platform.Linux.Lenovo.LenovoDetection.BiosCapabilityNote();
-        if (note != null)
-            sb.AppendLine($"  generation: {note}");
-
-        // fan_mode friendly names (model-dependent EC presets)
-        var fanModePath = Platform.Linux.Lenovo.LenovoSysfs.IdeapadAttr("fan_mode");
-        if (fanModePath != null)
-        {
-            int fm = Platform.Linux.SysfsHelper.ReadInt(fanModePath, -1);
-            string fmName = fm switch
-            {
-                0 => "Super Silent",
-                1 => "Standard",
-                2 => "Dual / Dust Cleaning",
-                4 => "Efficient Thermal Dissipation",
-                133 => "Super Silent (133 readback quirk)",
-                _ => "unknown",
-            };
-            sb.AppendLine($"  fan_mode decoded: {fm} = {fmName}");
-        }
-
-        // Manual fan target (kernel 7.0+)
-        var targetHwmon = Platform.Linux.Lenovo.LenovoSysfs.FanTargetHwmon();
-        sb.AppendLine($"  fan target hwmon: {targetHwmon ?? "none (kernel < 7.0 or unsupported)"}");
-        if (targetHwmon != null)
-        {
-            for (int fan = 1; fan <= 4; fan++)
-            {
-                var range = Platform.Linux.Lenovo.LenovoSysfs.FanTargetRange(fan);
-                if (range == null)
-                    continue;
-                int target = Platform.Linux.Lenovo.LenovoFeatures.GetFanTarget(fan);
-                sb.AppendLine($"    fan{fan}: target={(target <= 0 ? "auto" : target.ToString())} range={range.Value.Min}-{range.Value.Max} step={range.Value.Div}");
-            }
-        }
-
-        // Lenovo LEDs (fnlock; micmute/mute from lenovo-wmi-hotkey-utilities 6.14+)
-        var leds = new List<string>();
-        foreach (var led in new[] { "platform::fnlock", "platform::micmute", "platform::mute", "platform::ylogo", "platform::ioport" })
-            if (Platform.Linux.Lenovo.LenovoSysfs.Led(led) != null)
-                leds.Add(led);
-        sb.AppendLine($"  LEDs: {(leds.Count > 0 ? string.Join(", ", leds) : "none")}");
-
-        // Flip to Start UEFI variable
-        var flip = Platform.Linux.Lenovo.LenovoFeatures.GetFlipToStart();
-        sb.AppendLine($"  flip-to-start (FBSWIF): {(flip == null ? "n/a" : flip.Value ? "on" : "off")}");
-
-        // RGB keyboard
-        sb.AppendLine($"  RGB keyboard: {USB.LenovoRgb.Kind}");
-
-        // ideapad debugfs feature dump (root-only; readable when perms allow)
-        foreach (var (label, path) in new[]
-        {
-            ("debugfs cfg", Platform.Linux.Lenovo.LenovoSysfs.IdeapadDebugfsCfg),
-            ("debugfs status", Platform.Linux.Lenovo.LenovoSysfs.IdeapadDebugfsStatus),
-        })
-        {
-            try
-            {
-                if (File.Exists(path))
-                {
-                    string content = File.ReadAllText(path).TrimEnd();
-                    sb.AppendLine($"  {label}:");
-                    foreach (var line in content.Split('\n'))
-                        sb.AppendLine($"    {line}");
-                }
-            }
-            catch
-            {
-                sb.AppendLine($"  {label}: not readable (debugfs is root-only)");
-            }
-        }
-
-        sb.AppendLine();
-    }
 
     private static void AppendRawWmiProbe(StringBuilder sb)
     {

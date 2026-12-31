@@ -33,8 +33,6 @@ public class App : Application
     // GPU mode switching controller (safety checks, driver detection, reboot scheduling)
     public static GPUModeControl? GpuModeCtrl { get; private set; }
 
-    // AnimeMatrix / Slash LED controller
-    public static AnimeMatrix.AniMatrixControl? AnimeMatrix { get; private set; }
 
     // Business logic orchestrator
     public static ModeControl? Mode { get; private set; }
@@ -272,41 +270,6 @@ public class App : Application
             });
             Task.WhenAll(modeApply, screenApply, auraApply).ContinueWith(_ => StartupApplied.Set());
 
-            // Detect connected ASUS peripherals (mice) and register for hot-plug events.
-            Task.Run(() =>
-            {
-                Peripherals.PeripheralsProvider.DetectAllMice();
-                Peripherals.PeripheralsProvider.RegisterForDeviceEvents();
-            });
-
-            // Poll for BT mouse reconnect even when the window is hidden.
-            // HidSharp misses BT hidraw events, so periodic rescan is needed.
-            // Backs off to 5 min after 3 empty scans (most machines never
-            // have a supported mouse); hot-plug events still detect
-            // immediately, the timer only drives battery refresh cadence.
-            int emptyScans = 0;
-            _peripheralPollTimer = new System.Threading.Timer(_ =>
-            {
-                if (Interlocked.CompareExchange(ref _peripheralPollRunning, 1, 0) != 0)
-                    return;
-                try
-                {
-                    Peripherals.PeripheralsProvider.RefreshBatteryForAllDevices();
-                    Peripherals.PeripheralsProvider.DetectAllMice();
-                    bool any = Peripherals.PeripheralsProvider.SnapshotDevices().Count > 0;
-                    emptyScans = any ? 0 : Math.Min(emptyScans + 1, 3);
-                    var period = TimeSpan.FromSeconds(emptyScans >= 3 ? 300 : 20);
-                    _peripheralPollTimer?.Change(period, period);
-                }
-                catch (Exception ex)
-                {
-                    Logger.WriteLine($"Peripheral poll failed: {ex.Message}");
-                }
-                finally
-                {
-                    Interlocked.Exchange(ref _peripheralPollRunning, 0);
-                }
-            }, null, TimeSpan.FromSeconds(20), TimeSpan.FromSeconds(20));
 
             // ebpf backstop for a missed udev event; no-op on other backends.
             _gpuReconcileTimer = new System.Threading.Timer(_ =>
@@ -457,11 +420,6 @@ public class App : Application
 
             Avalonia.Threading.Dispatcher.UIThread.Post(Speech.Dictation.Apply);
 
-            // Lenovo internal-mic boost clamp (ALC287 distortion fix): applied
-            // at startup and after every resume while the option is on.
-            if (AppConfig.IsLenovoDevice() && AppConfig.Is("lenovo_mic_boost_fix"))
-                Task.Run(() => Platform.Linux.Lenovo.LenovoFeatures.ApplyMicBoostFix());
-
             // CS35L56 soft volume: the rule and the codec levels follow the setting.
             Task.Run(Platform.Linux.Cs35l56SoftVolume.Sync);
 
@@ -481,20 +439,7 @@ public class App : Application
 
     private void InitializePlatform()
     {
-        if (Helpers.AppConfig.IsLenovoDevice())
-        {
-            Logger.WriteLine($"Vendor: Lenovo ({Helpers.AppConfig.GetDmiVendor()})");
-            Wmi = new Platform.Linux.Lenovo.LinuxLenovoWmi();
-        }
-        else
-        {
-            // ASUS and Generic both use the ASUS backend: on Generic every
-            // ASUS attribute resolves to nothing and universal paths
-            // (platform_profile, charge threshold, backlight) still work.
-            if (Helpers.AppConfig.IsGenericDevice())
-                Logger.WriteLine($"Vendor: generic ({Helpers.AppConfig.GetDmiVendor()}) - universal features only");
-            Wmi = new LinuxAsusWmi();
-        }
+        Wmi = new LinuxAsusWmi();
         Power = new LinuxPowerManager();
         System = new LinuxSystemIntegration();
         Input = new LinuxInputHandler();
@@ -520,8 +465,6 @@ public class App : Application
         // mode timer when on RC71L/RC72L; on every other model the .ctor is
         // a no-op so this is cheap and safe to call unconditionally.
 
-        // AnimeMatrix / Slash LED controller. No-op when no device is present.
-        AnimeMatrix = new AnimeMatrix.AniMatrixControl();
 
         // NumberPad service (only starts when enabled in config).
         GHelper.Linux.Input.NumberPad.InitIfEnabled();
@@ -644,7 +587,12 @@ public class App : Application
 
     private static void OnPlatformProfileChanged(string profile)
     {
-        int mode = Platform.Linux.Lenovo.LinuxLenovoWmi.MapProfileToMode(profile);
+        int mode = profile switch
+        {
+            "quiet" or "low-power" => 2,
+            "performance" or "balanced-performance" => 1,
+            _ => 0,
+        };
 
         if (GHelper.Linux.Mode.Modes.GetBase(GHelper.Linux.Mode.Modes.GetCurrent()) == mode)
             return;
@@ -1239,7 +1187,6 @@ public class App : Application
 
         OptimalBrightness.OnPowerStateChanged();
 
-        AnimeMatrix?.SetBatteryAuto();
     }
 
     /// <summary>
@@ -1308,7 +1255,6 @@ public class App : Application
                     Helpers.Logger.WriteLine($"Post-resume reapply error: {ex.Message}");
                 }
             });
-            AnimeMatrix?.SetDevice(true);
 
             // Restore panel overdrive from saved config.
             int savedOd = AppConfig.Get("panel_od", -1);
@@ -1339,17 +1285,6 @@ public class App : Application
             if (AppConfig.Is(Platform.Linux.Cs35l56SoftVolume.ConfigKey))
                 Task.Run(Platform.Linux.Cs35l56SoftVolume.Sync);
 
-            if (AppConfig.IsLenovoDevice())
-            {
-                if (AppConfig.Is("lenovo_mic_boost_fix"))
-                    Task.Run(() => Platform.Linux.Lenovo.LenovoFeatures.ApplyMicBoostFix());
-
-                if (USB.LenovoRgb.IsAvailable())
-                    Task.Run(USB.LenovoRgb.Reapply);
-            }
-
-            ReapplyMousePeripheralState();
-            Peripherals.Keyboard.KeyboardList.RestoreLighting();
         }
         catch (Exception ex)
         {
@@ -1387,10 +1322,6 @@ public class App : Application
     /// </summary>
     private void OnMonitorWoke()
     {
-        try
-        { ReapplyMousePeripheralState(); }
-        catch (Exception ex) { Logger.WriteLine("Mouse re-apply on monitor wake failed", ex); }
-
         // Re-light keyboard on wake too, in case the DE didn't restore it.
         if (Helpers.AppConfig.Is("kb_keep_on"))
         {
@@ -1412,32 +1343,10 @@ public class App : Application
     /// <summary>
     /// Re-apply saved settings to every connected mouse. For Logitech devices
     /// this restores all persisted settings (DPI, scroll, lighting, etc.)
-    private System.Threading.Timer? _peripheralPollTimer;
-    private int _peripheralPollRunning;
     private System.Threading.Timer? _gpuReconcileTimer;
     private int _gpuReconcileRunning;
     private static Platform.Linux.UdevMonitor? _udevMonitor;
 
-    /// from config. For other mice, re-applies Hi-Res Scroll flags only.
-    /// Idempotent - safe to call on resume, monitor wake, or reconnect.
-    /// </summary>
-    private static void ReapplyMousePeripheralState()
-    {
-        foreach (var mouse in Peripherals.PeripheralsProvider.ConnectedMice.ToArray())
-        {
-            try
-            {
-                if (mouse is Peripherals.Logitech.LogitechMouse logi)
-                    logi.ApplySavedSettings();
-                else if (mouse.HasHiResScroll())
-                    mouse.WriteHiResScroll();
-            }
-            catch (Exception ex)
-            {
-                Logger.WriteLine($"Mouse re-apply failed for {mouse.GetDisplayName()}: {ex.Message}");
-            }
-        }
-    }
 
     // Unix signal handlers for clean shutdown on SIGTERM/SIGINT (logout/reboot)
     private static List<PosixSignalRegistration>? _signalRegistrations;
@@ -1512,9 +1421,6 @@ public class App : Application
         { Power?.StopPowerMonitoring(); }
         catch { }
         try
-        { _peripheralPollTimer?.Dispose(); }
-        catch { }
-        try
         { _gpuReconcileTimer?.Dispose(); }
         catch { }
         try
@@ -1572,13 +1478,11 @@ public class App : Application
         { USB.AsusLampArray.Release(); }
         catch { }
         Power?.StopPowerMonitoring();
-        _peripheralPollTimer?.Dispose();
         UI.Views.ExtraWindow.StopClamshellInhibit();
         FnLock?.Stop();
         OskWindowInstance?.ShutdownDevice();
         CommandIpc.Stop();
         GHelper.Linux.Input.GamepadNav.Stop();
-        AnimeMatrix?.Dispose();
         GHelper.Linux.Input.NumberPad.Stop();
         GHelper.Linux.Fan.ManualFanService.Stop();
         Speech.Dictation.Shutdown();

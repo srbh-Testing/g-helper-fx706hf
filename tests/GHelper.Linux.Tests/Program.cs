@@ -24,25 +24,17 @@ public static class Program
 
         try
         {
-            ThinkPadKeyboardTests.RunAll();
             Scenarios.RunAll();
             GpuSwitchTests.RunAll();
             GpuTopologyTable.RunAll();
             GpuModuleTests.RunAll();
             ManualFanTests.RunAll();
-            LenovoFanTests.RunAll();
             XrandrPanelTests.RunAll();
-            HidPPDecodeTests.RunAll();
             AppProfilesTests.RunAll();
             NumberPadLayoutTests.RunAll();
             BugReportTests.RunAll();
             AppUpdateTests.RunAll();
-            LenovoCameraTests.RunAll();
-            LenovoCatalogTests.RunAll();
-            LenovoProviderTests.RunAll();
             HoverHelpTests.RunAll();
-            MouseModelTests.RunAll();
-            LenovoDustCleanTests.RunAll();
             ComboItemsTests.RunAll();
             Z13KeyboardTests.RunAll();
             ModeSlotTests.RunAll();
@@ -50,22 +42,10 @@ public static class Program
             PlasmaPanelLayoutTests.RunAll();
             MutterBackendTests.RunAll();
             SpeechTests.RunAll();
-            LenovoRgbTests.RunAll();
-            LenovoConservationTests.RunAll();
-            LenovoKeyTests.RunAll();
-            LenovoCustomProfileTests.RunAll();
             HotkeyMapTests.RunAll();
             Cs35l56SoftVolumeTests.RunAll();
-            LenovoRapidChargeTests.RunAll();
-            HeadsetModelTests.RunAll();
-            ThinkPadChargeTests.RunAll();
             CliTests.RunAll();
-            MatrixTextTests.RunAll();
-            LenovoFanNameTests.RunAll();
-            KeyboardTests.RunAll();
             BatteryNameTests.RunAll();
-            LaptopKeysTests.RunAll();
-            LenovoTurboTests.RunAll();
         }
         finally
         {

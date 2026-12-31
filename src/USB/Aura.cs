@@ -1,7 +1,6 @@
 using System.Text;
 using GHelper.Linux.Helpers;
 using GHelper.Linux.I18n;
-using GHelper.Linux.Peripherals.Keyboard;
 
 namespace GHelper.Linux.USB;
 
@@ -1068,9 +1067,6 @@ public static class Aura
         if (AsusLampArray.Probing)
             return;
 
-        // Keyboards with "Sync with laptop" take this mode and color; software modes show as static.
-        Peripherals.Keyboard.KeyboardList.SyncWithAura();
-
         // Custom RGB modes - software-driven, dispatched to CustomRgb.
         // Stop the timer first so a previous mode's tick can't race a new selection.
         _customTimer.Stop();
@@ -1106,9 +1102,6 @@ public static class Aura
                 CustomRgb.ApplyKeys();
                 return;  // static paint, no timer
         }
-
-        // Headsets with "Sync with laptop" take this mode and color.
-        Peripherals.Headset.HeadsetList.SyncWithAura();
 
         // Map speed enum to protocol byte values
         int speedByte = Speed switch
@@ -1418,11 +1411,6 @@ public static class Aura
 
     /// <summary>Colors in aura_keys: one per lamp, per zone of a 4-zone keyboard, or per LED.</summary>
     private static int KeyTargets => LampLayout ? AsusLampArray.LampCount : _isStrix4Zone ? AURA_ZONES : LED_COUNT;
-
-    /// <summary>The rows of the laptop keyboard, and for each key the index of its color.</summary>
-    public static (List<KeyDef[]> Rows, int[] Targets) KeyLayout() =>
-        AuraKeyboardLayouts.LaptopKeys(AuraKeyboardLayouts.Laptop(KeyLayoutName, _isIso), HasLightbar, HasLogo,
-            _isStrix4Zone, LampLayout ? AsusLampArray.Lamps() : null);
 
     /// <summary>The stored key colors, one per target; missing ones take color 1.</summary>
     public static Avalonia.Media.Color[] KeyColors() =>
