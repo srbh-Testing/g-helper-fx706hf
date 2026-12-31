@@ -357,7 +357,7 @@ public static class ManualFanService
             AppConfig.Get("fan_avg", -1),
             hystUp > 0 ? hystUp : 3,
             hystDown > 0 ? hystDown : 3);
-        var step = _policy.Next(cpuTemp, gpuTemp, _fans, blend, Curve, boardTemp);
+        var step = _policy.Next(cpuTemp, gpuTemp, _fans, blend, Curve, boardTemp, fan => (int)Math.Ceiling(FanSensorControl.GetFanMinSpinPct(fan) * 2.55));
 
         if (step.GiveBack && step.Failsafe)
         {

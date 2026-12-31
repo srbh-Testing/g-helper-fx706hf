@@ -50,7 +50,7 @@ public sealed class ManualFanPolicy
         _smoothGpu = gpu > 0 ? gpu : (cpu > 0 ? cpu : -1);
     }
 
-    public FanStep Next(int cpu, int gpu, int fans, FanBlend blend, Func<int, byte[]> curve, int boardTemp = -1)
+    public FanStep Next(int cpu, int gpu, int fans, FanBlend blend, Func<int, byte[]> curve, int boardTemp = -1, Func<int, int>? minSpinPwm = null)
     {
         if (cpu <= 0 || cpu > 115)
         {
@@ -118,7 +118,7 @@ public sealed class ManualFanPolicy
             double src = fan == 1 ? gpuSrc : cpuSrc;
             int rawTemp = fan == 1 ? effGpuTemp : cpu;
             double rawPct = InterpolateCurve(fanCurve, src);
-            int duty = CurveToDuty255(rawPct, rawTemp, fanShift);
+            int duty = CurveToDuty255(rawPct, rawTemp, fanShift, minSpinPwm?.Invoke(fan) ?? MinSpinPwm255);
             duty255[fan] = boardFloor > 0 ? Math.Max(duty, boardFloor) : duty;
         }
 
@@ -132,7 +132,7 @@ public sealed class ManualFanPolicy
         return boardTemp >= BoardHotC ? BoardHotPwm : BoardWarmPwm;
     }
 
-    public static int CurveToDuty255(double rawPct, int rawTemp, int fanShift)
+    public static int CurveToDuty255(double rawPct, int rawTemp, int fanShift, int minSpinPwm = MinSpinPwm255)
     {
         if (rawTemp >= 82)
             return Math.Clamp(Math.Max((int)Math.Round(rawPct * 2.55), 0xBF), 0xBF, 0xFF);
@@ -146,7 +146,8 @@ public sealed class ManualFanPolicy
             ? 20.0 + (rawPct / 50.0) * (150.0 - 20.0)
             : 150.0 + ((rawPct - 50.0) / 50.0) * (255.0 - 150.0);
         double shiftDelta = (Math.Clamp(fanShift, 0, 100) - 50) * 0.5;
-        return Math.Clamp((int)Math.Round(baseDuty + shiftDelta), MinSpinPwm255, 0xFF);
+        int floor = Math.Max(MinSpinPwm255, minSpinPwm);
+        return Math.Clamp((int)Math.Round(baseDuty + shiftDelta), floor, 0xFF);
     }
 
     public static double InterpolateCurve(byte[] curve, double temp)
