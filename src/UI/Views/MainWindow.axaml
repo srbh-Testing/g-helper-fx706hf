@@ -284,28 +284,6 @@
                  audio helper, same UX shape as the FN-Lock button above. The
                  body button below opens the dedicated G-Helper Audio window
                  for fine-grained per-effect control. -->
-            <Border x:Name="panelAudio" Classes="panel" IsVisible="False">
-                <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto" Margin="2,0,2,0">
-                    <TextBlock Grid.Column="0" Text="&#x1F399;"
-                               FontSize="16"
-                               VerticalAlignment="Center" Margin="0,0,8,0" />
-                    <TextBlock Grid.Column="1" x:Name="labelAudio" Classes="header"
-                               Text="{i18n:Label audio_header_microphone}"
-                               VerticalAlignment="Center" />
-                    <!-- Speech to text: opens its window; green while it is on. -->
-                    <Button Grid.Column="4" x:Name="buttonAudioToggle" Classes="ghelper"
-                            Click="ButtonAudioToggle_Click"
-                            Height="26" Padding="10,0"
-                            MinWidth="78"
-                            VerticalAlignment="Center">
-                        <TextBlock x:Name="labelAudioToggle"
-                                   Text="Off"
-                                   HorizontalAlignment="Center"
-                                   FontSize="13" FontWeight="SemiBold"
-                                   VerticalAlignment="Center" />
-                    </Button>
-                </Grid>
-            </Border>
 
             <!-- BATTERY SECTION -->
             <Border Classes="panel">

@@ -40,7 +40,6 @@ public static class Diagnostics
 
 
         // CS35L56 soft volume (only emitted on laptops it applies to)
-        AppendSpeakers(sb);
 
         // Raw WMI (debugfs)
         AppendRawWmiProbe(sb);
@@ -1617,11 +1616,6 @@ public static class Diagnostics
                 sb.AppendLine($"  Temp: {milliC / 1000} °C ({Path.GetFileName(cpuTempHwmon)}/temp1)");
         }
 
-        var uv = App.IntelUv;
-        if (uv?.IsAvailable == true)
-            sb.AppendLine(uv.LockBits.Length == 0 ? "  Undervolt: lock bits not readable"
-                : $"  Undervolt: {(uv.IsLocked ? "locked by BIOS" : "not locked")} ({uv.LockBits})");
-
         sb.AppendLine();
     }
 
@@ -1714,21 +1708,6 @@ public static class Diagnostics
             sb.AppendLine($"    {kind} -> mode {r.Mode}");
         }
 
-        sb.AppendLine();
-    }
-
-    private static void AppendSpeakers(StringBuilder sb)
-    {
-        var card = Platform.Linux.Cs35l56SoftVolume.Detect();
-        if (card == null)
-            return;
-        sb.AppendLine("--- Speakers (CS35L56) ---");
-        sb.AppendLine($"  card: {card.Index} ({card.BusPath}, ssid {card.SubsystemId})");
-        sb.AppendLine($"  woofers on volume control: {(card.WooferFollowsVolume is bool w ? YesNo(w) : "unknown")}");
-        sb.AppendLine($"  amp firmware: {(Platform.Linux.Cs35l56SoftVolume.HasAmpFirmware(card) ? "found" : "missing")}");
-        sb.AppendLine($"  amixer: {(Platform.Linux.Cs35l56SoftVolume.HasAmixer() ? "found" : "missing")}");
-        sb.AppendLine($"  {Platform.Linux.Cs35l56SoftVolume.ConfigKey}: {YesNo(AppConfig.Is(Platform.Linux.Cs35l56SoftVolume.ConfigKey))}");
-        sb.AppendLine($"  WirePlumber rule: {Platform.Linux.Cs35l56SoftVolume.RuleFile() ?? "none"}");
         sb.AppendLine();
     }
 

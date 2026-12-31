@@ -42,7 +42,6 @@ public static class Program
             PlasmaPanelLayoutTests.RunAll();
             MutterBackendTests.RunAll();
             HotkeyMapTests.RunAll();
-            Cs35l56SoftVolumeTests.RunAll();
             CliTests.RunAll();
             BatteryNameTests.RunAll();
         }

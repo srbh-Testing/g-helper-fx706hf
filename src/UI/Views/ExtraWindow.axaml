@@ -1065,30 +1065,6 @@
                         </StackPanel>
                     </Border>
 
-                    <Border Classes="panel">
-                        <StackPanel>
-                            <Border Classes="panel-header" Margin="0,0,0,8">
-                                <TextBlock x:Name="headerAudio" Classes="header" Text="{i18n:Label sysinfo_audio_header}" />
-                            </Border>
-
-                            <CheckBox x:Name="checkDisableAudio" Content="{i18n:Label disable_audio_label}"
-                                      Margin="0,4"
-                                      IsCheckedChanged="CheckDisableAudio_Changed" />
-
-
-                            <StackPanel x:Name="panelSpeakerVolumeFix" IsVisible="False">
-                                <CheckBox x:Name="checkSpeakerVolumeFix" Content="{i18n:Label speaker_volume_fix}"
-                                          Margin="0,4"
-                                          IsCheckedChanged="CheckSpeakerVolumeFix_Changed" />
-                                <TextBlock x:Name="labelSpeakerVolumeFixHint" Classes="label-dim" FontSize="11"
-                                           TextWrapping="Wrap" Margin="22,0,0,4" />
-                            </StackPanel>
-
-                            <StackPanel>
-                            </StackPanel>
-                        </StackPanel>
-                    </Border>
-
                     <!-- Speech to text: the same controls as its window. -->
 
                 </StackPanel>

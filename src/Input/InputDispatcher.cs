@@ -341,44 +341,7 @@ public static class InputDispatcher
                         !tpOn.Value ? "input-touchpad-on" : "input-touchpad-off");
                 }
                 break;
-
-            case "audio_toggle":
-                {
-                    bool on = AudioHelper.Instance.ToggleMaster();
-                    App.System?.ShowNotification(Labels.Get("microphone"),
-                        on ? Labels.Get("enabled") : Labels.Get("disabled"),
-                        on ? "microphone-sensitivity-high" : "microphone-sensitivity-muted");
-                    Avalonia.Threading.Dispatcher.UIThread.Post(() =>
-                        App.MainWindowInstance?.RefreshAudioToggle());
-                    break;
-                }
-
-            case "audio_rnnoise":
-                NotifyAudioToggle(AudioHelper.Instance.ToggleRnnoise(), "Denoise");
-                break;
-            case "audio_vocoder":
-                NotifyAudioToggle(AudioHelper.Instance.ToggleVocoder(), "Vocoder");
-                break;
-            case "audio_eq":
-                NotifyAudioToggle(AudioHelper.Instance.ToggleEq(), "EQ");
-                break;
-            case "audio_delay":
-                NotifyAudioToggle(AudioHelper.Instance.ToggleDelay(), "Delay");
-                break;
-            case "audio_reverb":
-                NotifyAudioToggle(AudioHelper.Instance.ToggleReverb(), "Reverb");
-                break;
-            case "audio_monitor":
-                NotifyAudioToggle(AudioHelper.Instance.ToggleMonitor(), "Monitor");
-                break;
         }
-    }
-
-    private static void NotifyAudioToggle(bool on, string effectName)
-    {
-        App.System?.ShowNotification($"Audio: {effectName}",
-            on ? Labels.Get("enabled") : Labels.Get("disabled"),
-            on ? "audio-x-generic" : "audio-volume-muted");
     }
 
     /// <summary>Coalesce rapid FnF5 presses over 300ms, apply once.</summary>

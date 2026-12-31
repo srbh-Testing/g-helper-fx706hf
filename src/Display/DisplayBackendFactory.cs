@@ -28,18 +28,7 @@ public static class DisplayBackendFactory
 
     private static IDisplayBackend? CreateWayland()
     {
-        // 1. Try wlr-randr (widest Wayland support)
-        var wlrPath = Helpers.NativeLibExtractor.FindTool("wlr-randr");
-        if (wlrPath != null)
-        {
-            Helpers.Logger.WriteLine($"Display: probing wlr-randr at {wlrPath}...");
-            if (WlrRandrBackend.Probe(wlrPath))
-            {
-                Helpers.Logger.WriteLine($"Display: Wayland session, using wlr-randr");
-                return new WlrRandrBackend(wlrPath);
-            }
-            Helpers.Logger.WriteLine("Display: wlr-randr found but compositor doesn't support wlr-output-management");
-        }
+        
 
         string? compositor = DetectCompositor();
 

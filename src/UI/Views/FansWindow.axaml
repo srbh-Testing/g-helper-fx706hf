@@ -131,63 +131,6 @@
                                 </StackPanel>
 
 
-
-                                <StackPanel x:Name="panelUV" Margin="0,16,0,0">
-                                    <TextBlock x:Name="headerUndervolt" Classes="header" Text="{i18n:Label undervolt_header}" Margin="0,0,0,4" />
-                                    <TextBlock x:Name="labelUndervoltDesc" Classes="label-dim" TextWrapping="Wrap" Margin="0,0,0,8"
-                                               Text="{i18n:Label undervolt_desc}" />
-                                    <TextBlock x:Name="labelUndervoltLocked" Classes="label-dim" Foreground="#E0884B"
-                                               TextWrapping="Wrap" Margin="0,0,0,8" IsVisible="False"
-                                               Text="{i18n:Label undervolt_locked}" />
-
-                                    <Grid ColumnDefinitions="100,*,45" Margin="0,4">
-                                        <TextBlock Grid.Column="0" x:Name="labelUndervoltCpu" Text="{i18n:Label undervolt_cpu}"
-                                                   Classes="label-dim" VerticalAlignment="Center" />
-                                        <Slider Grid.Column="1" x:Name="sliderCpuUV"
-                                                Minimum="0" Maximum="40" Value="0"
-                                                TickFrequency="1" IsSnapToTickEnabled="True"
-                                                ValueChanged="SliderCpuUV_ValueChanged" />
-                                        <TextBlock Grid.Column="2" x:Name="labelCpuUV" Classes="value"
-                                                   Text="0" HorizontalAlignment="Center"
-                                                   VerticalAlignment="Center" />
-                                    </Grid>
-
-                                    <Grid x:Name="rowIgpuUV" ColumnDefinitions="100,*,45" Margin="0,4" IsVisible="False">
-                                        <TextBlock Grid.Column="0" x:Name="labelUndervoltIgpu" Text="{i18n:Label undervolt_igpu}"
-                                                   Classes="label-dim" VerticalAlignment="Center" />
-                                        <Slider Grid.Column="1" x:Name="sliderIgpuUV"
-                                                Minimum="0" Maximum="40" Value="0"
-                                                TickFrequency="1" IsSnapToTickEnabled="True"
-                                                ValueChanged="SliderIgpuUV_ValueChanged" />
-                                        <TextBlock Grid.Column="2" x:Name="labelIgpuUV" Classes="value"
-                                                   Text="0" HorizontalAlignment="Center"
-                                                   VerticalAlignment="Center" />
-                                    </Grid>
-
-                                    <Grid x:Name="rowCpuTemp" ColumnDefinitions="100,*,45" Margin="0,4" IsVisible="False">
-                                        <TextBlock Grid.Column="0" x:Name="labelCpuTempLabel" Text="{i18n:Label cpu_temp_target}"
-                                                   Classes="label-dim" VerticalAlignment="Center" />
-                                        <Slider Grid.Column="1" x:Name="sliderCpuTemp"
-                                                Minimum="75" Maximum="100" Value="100"
-                                                TickFrequency="1"
-                                                ValueChanged="SliderCpuTemp_ValueChanged" />
-                                        <TextBlock Grid.Column="2" x:Name="labelCpuTemp" Classes="value"
-                                                   Text="100°C" HorizontalAlignment="Center"
-                                                   VerticalAlignment="Center" />
-                                    </Grid>
-
-                                    <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,8,0,0">
-                                        <Button x:Name="buttonApplyUV" Classes="ghelper"
-                                                Content="{i18n:Label apply}" Click="ButtonApplyUV_Click" />
-                                        <Button x:Name="buttonResetUV" Classes="ghelper"
-                                                Content="{i18n:Label reset}" Click="ButtonResetUV_Click" />
-                                        <CheckBox x:Name="checkApplyUV"
-                                                  Content="{i18n:Label undervolt_auto_apply}"
-                                                  VerticalAlignment="Center"
-                                                  IsCheckedChanged="CheckApplyUV_Changed" />
-                                    </StackPanel>
-                                </StackPanel>
-
                                 <TextBlock x:Name="labelSensors" Classes="label-dim"
                                            Text="" Margin="0,8,0,0"
                                            TextWrapping="Wrap" />

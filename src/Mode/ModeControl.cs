@@ -232,9 +232,6 @@ public class ModeControl
             AutoCpuPower(mode);
             AutoGpuPower(mode);
 
-            // CPU undervolt (independent of auto_apply_power - uses its own auto_uv flag)
-            AutoCpuUndervolt();
-
             // CPU Boost override
             if (autoBoost >= 0)
             {
@@ -674,64 +671,7 @@ public class ModeControl
         }
     }
 
-    // CPU undervolt - vendor dispatch. AMD uses the Ryzen Curve Optimizer
-    // (RyzenSmu, CO steps); Intel uses the OC voltage-offset mailbox
-    // (IntelUndervolt, millivolts). Exactly one backend is available per machine.
 
-    private static int _cpuUV;
-
-    /// <summary>Apply or reset CPU undervolt for the current mode (the "auto_uv" flag).</summary>
-    public void AutoCpuUndervolt()
-    {
-        if (App.IntelUv?.IsAvailable != true)
-            return;
-        if (Helpers.AppConfig.IsMode("auto_uv"))
-            SetIntelUv();
-        else if (_cpuUV != 0)
-            ResetIntelUv();
-    }
-
-    /// <summary>Apply the current mode's saved CPU undervolt (UI "Apply" button).</summary>
-    public void ApplyCpuUndervolt()
-    {
-        if (App.IntelUv?.IsAvailable == true)
-            SetIntelUv();
-    }
-
-    /// <summary>Reset CPU undervolt to stock voltage (UI "Reset" button).</summary>
-    public void ResetCpuUndervolt()
-    {
-        if (App.IntelUv?.IsAvailable == true)
-            ResetIntelUv();
-    }
-
-    /// <summary>Apply the current mode's saved cpu_uv_mv offset via the Intel mailbox.</summary>
-    private void SetIntelUv()
-    {
-        int mv = Helpers.AppConfig.GetMode("cpu_uv_mv", 0);
-        mv = Math.Clamp(mv, Platform.Linux.IntelUndervolt.MinOffsetMv, Platform.Linux.IntelUndervolt.MaxOffsetMv);
-        if (App.IntelUv?.Apply(mv) == true)
-        {
-            _cpuUV = mv;
-            Helpers.Logger.WriteLine($"Intel UV: cpu_uv_mv={mv} applied");
-        }
-        else
-            Helpers.Logger.WriteLine($"Intel UV: cpu_uv_mv={mv} apply FAILED (locked or unsupported)");
-    }
-
-    private static void ResetIntelUv()
-    {
-        if (App.IntelUv?.Reset() == true)
-            _cpuUV = 0;
-    }
-
-    // Ryzen Curve Optimizer undervolt (mirrors Windows ModeControl.AutoRyzen/SetRyzen/ResetRyzen/SetUV)
-
-    /// <summary>Apply or reset CPU undervolt for the current mode, based on "auto_uv" flag.</summary>
-
-    /// <summary>Apply the current mode's saved cpu_uv value to the SMU.</summary>
-
-    /// <summary>Reset CPU undervolt to 0 (stock voltage). Without force, only what the app applied.</summary>
 
 
     /// <summary>

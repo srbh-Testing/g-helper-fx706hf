@@ -18,7 +18,6 @@ public partial class FansWindow : Window
     private readonly DispatcherTimer _sensorTimer;
     private System.Timers.Timer? _plDebounce;
     private bool _updatingPLSliders;
-    private bool _updatingUV;
     private bool _updatingAdvanced;
     private bool _updatingGpu;
     private bool _suppressModeCombo;
@@ -57,7 +56,6 @@ public partial class FansWindow : Window
             InitModeCombo();
             LoadFanCurves();
             LoadPowerLimits();
-            LoadUV();
             LoadAdvanced();
             LoadGpuTuning();
             RefreshBoostButton();
@@ -224,7 +222,6 @@ public partial class FansWindow : Window
                 InitModeCombo();
                 LoadFanCurves();
                 LoadPowerLimits();
-                LoadUV();
                 LoadAdvanced();
                 LoadGpuTuning();
                 RefreshBoostButton();
@@ -1580,75 +1577,7 @@ public partial class FansWindow : Window
         return false;
     }
 
-    // Ryzen Curve Optimizer undervolt (mirrors Windows Fans.cs: trackUV / checkApplyUV)
 
-    private void LoadUV()
-    {
-        if (App.IntelUv?.IsAvailable != true)
-        {
-            panelUV.IsVisible = false;
-            return;
-        }
-
-        panelUV.IsVisible = true;
-        bool locked = App.IntelUv.IsLocked;
-        labelUndervoltLocked.IsVisible = locked;
-        sliderCpuUV.IsEnabled = buttonApplyUV.IsEnabled = buttonResetUV.IsEnabled = checkApplyUV.IsEnabled = !locked;
-
-        _updatingUV = true;
-        try
-        {
-            sliderCpuUV.Maximum = -Platform.Linux.IntelUndervolt.MinOffsetMv;
-            int mv = Helpers.AppConfig.GetMode("cpu_uv_mv", 0);
-            mv = Math.Clamp(mv, Platform.Linux.IntelUndervolt.MinOffsetMv, Platform.Linux.IntelUndervolt.MaxOffsetMv);
-            sliderCpuUV.Value = -mv;
-            labelCpuUV.Text = $"{mv} mV";
-            rowIgpuUV.IsVisible = false;
-            checkApplyUV.IsChecked = Helpers.AppConfig.IsMode("auto_uv");
-        }
-        finally
-        {
-            _updatingUV = false;
-        }
-    }
-
-    private void SliderCpuUV_ValueChanged(object? sender,
-        Avalonia.Controls.Primitives.RangeBaseValueChangedEventArgs e)
-    {
-        if (_updatingUV || App.IntelUv?.IsAvailable != true)
-            return;
-        int intensity = Math.Clamp((int)e.NewValue, 0, -Platform.Linux.IntelUndervolt.MinOffsetMv);
-        int mv = -intensity;
-        labelCpuUV.Text = $"{mv} mV";
-        Helpers.AppConfig.SetMode("cpu_uv_mv", mv);
-    }
-
-    private void ButtonApplyUV_Click(object? sender, RoutedEventArgs e) => App.Mode?.ApplyCpuUndervolt();
-
-    private void ButtonResetUV_Click(object? sender, RoutedEventArgs e)
-    {
-        bool intel = App.IntelUv?.IsAvailable == true;
-        _updatingUV = true;
-        try
-        {
-            sliderCpuUV.Value = 0;
-            labelCpuUV.Text = intel ? "0 mV" : "0";
-        }
-        finally
-        {
-            _updatingUV = false;
-        }
-        Helpers.AppConfig.SetMode(intel ? "cpu_uv_mv" : "cpu_uv", 0);
-        App.Mode?.ResetCpuUndervolt();
-    }
-
-    private void CheckApplyUV_Changed(object? sender, RoutedEventArgs e)
-    {
-        if (_updatingUV)
-            return;
-        Helpers.AppConfig.SetMode("auto_uv", checkApplyUV.IsChecked == true ? 1 : 0);
-        App.Mode?.AutoCpuUndervolt();
-    }
 
     // Advanced: per-mode shell hook + reapply timer
 
@@ -1991,16 +1920,5 @@ public partial class FansWindow : Window
                 buttonCpuReset.IsEnabled = true;
             });
         });
-    }
-
-    private void SliderIgpuUV_ValueChanged(object? sender,
-        Avalonia.Controls.Primitives.RangeBaseValueChangedEventArgs e) { }
-
-    private void SliderCpuTemp_ValueChanged(object? sender,
-        Avalonia.Controls.Primitives.RangeBaseValueChangedEventArgs e)
-    {
-        if (_updatingUV)
-            return;
-        labelCpuTemp.Text = $"{(int)e.NewValue}\u00B0C";
     }
 }

@@ -185,7 +185,6 @@ public partial class ExtraWindow : Window
         foreach (var row in KeyRows())
             row.Label.Text = row.Text;
 
-        ApplySpeakerVolumeFixHint();
 
         // Power Management
         ToolTip.SetTip(panelEpp, Labels.Get("epp_tooltip"));
@@ -1213,8 +1212,6 @@ public partial class ExtraWindow : Window
         checkSkipUpdatePrompt.IsChecked = Helpers.AppConfig.Is("skip_update_prompt");
         checkBetaChannel.IsChecked = Helpers.AppConfig.Is("beta_channel");
 
-        checkDisableAudio.IsChecked = Helpers.AppConfig.Is("disable_audio");
-        RefreshSpeakerVolumeFix();
 
         // Disable OSD/notifications
         checkDisableOsd.IsChecked = Helpers.AppConfig.Is("disable_osd");
@@ -1723,56 +1720,7 @@ public partial class ExtraWindow : Window
         UpdatesWindow.CheckForUpdateAtStartup(this);
     }
 
-    private void CheckDisableAudio_Changed(object? sender, RoutedEventArgs e)
-    {
-        if (_suppressEvents)
-            return;
-        bool disable = checkDisableAudio.IsChecked ?? false;
-        Helpers.AppConfig.Set("disable_audio", disable ? 1 : 0);
-        if (disable)
-        {
-            Helpers.AppConfig.Set("audio_enabled", 0);
-            if (Helpers.AudioHelper.Instance.IsRunning)
-                Helpers.AudioHelper.Instance.Stop();
-        }
-        App.MainWindowInstance?.RefreshAudioToggle();
-    }
 
-
-    private Platform.Linux.Cs35l56SoftVolume.Card? _speakerCard;
-
-    private void RefreshSpeakerVolumeFix()
-    {
-        _speakerCard = Platform.Linux.Cs35l56SoftVolume.Detect();
-        panelSpeakerVolumeFix.IsVisible = _speakerCard != null;
-        if (_speakerCard == null)
-            return;
-        checkSpeakerVolumeFix.IsChecked = Helpers.AppConfig.Is(Platform.Linux.Cs35l56SoftVolume.ConfigKey);
-    }
-
-    // In ApplyLabels: the hint follows a language change.
-    private void ApplySpeakerVolumeFixHint()
-    {
-        if (_speakerCard == null)
-            return;
-        var hint = new List<string> { Labels.Get("speaker_volume_fix_hint") };
-        if (_speakerCard.WooferFollowsVolume == false)
-            hint.Add(Labels.Get("speaker_volume_fix_kernel"));
-        if (!Platform.Linux.Cs35l56SoftVolume.HasAmpFirmware(_speakerCard))
-            hint.Add(Labels.Get("speaker_volume_fix_firmware"));
-        if (!Platform.Linux.Cs35l56SoftVolume.HasAmixer())
-            hint.Add(Labels.Get("speaker_volume_fix_amixer"));
-        labelSpeakerVolumeFixHint.Text = string.Join("\n", hint);
-    }
-
-    private void CheckSpeakerVolumeFix_Changed(object? sender, RoutedEventArgs e)
-    {
-        if (_suppressEvents || _speakerCard == null)
-            return;
-        bool on = checkSpeakerVolumeFix.IsChecked ?? false;
-        Helpers.AppConfig.Set(Platform.Linux.Cs35l56SoftVolume.ConfigKey, on ? 1 : 0);
-        Task.Run(Platform.Linux.Cs35l56SoftVolume.Sync);
-    }
 
     // The dictate key can change in the speech panel; the key combos show it.
 

@@ -27,7 +27,6 @@ public class App : Application
     public static IInputHandler? Input { get; private set; }
     public static IAudioControl? Audio { get; private set; }
     public static IDisplayControl? Display { get; private set; }
-    public static IntelUndervolt? IntelUv { get; private set; }
     public static IGpuControl? GpuControl { get; set; }
 
     // GPU mode switching controller (safety checks, driver detection, reboot scheduling)
@@ -156,6 +155,7 @@ public class App : Application
                 IsShuttingDown = true;
                 Logger.WriteLine("Shutdown requested - allowing windows to dispose");
                 USB.KeyboardIdleService.Stop();
+                try { Fan.ManualFanService.Stop(); } catch { }
             };
 
             MainWindowInstance = new MainWindow();
@@ -402,25 +402,6 @@ public class App : Application
 
             OptimalBrightness.Init();
 
-            // Auto-start the audio helper if the user enabled it in a prior
-            // session. The helper is cheap (~10 MB RSS, <1% CPU when idle),
-            // and starting at app launch keeps the FN-Lock-style toggle
-            // visually consistent with what's actually running.
-            if (AppConfig.Is("audio_enabled") && !AppConfig.Is("disable_audio"))
-            {
-                Avalonia.Threading.Dispatcher.UIThread.Post(() =>
-                {
-                    if (AudioHelper.Instance.Start())
-                    {
-                        AudioHelper.Instance.ReapplyAllState();
-                        MainWindowInstance?.RefreshAudioToggle();
-                    }
-                });
-            }
-
-            // CS35L56 soft volume: the rule and the codec levels follow the setting.
-            Task.Run(Platform.Linux.Cs35l56SoftVolume.Sync);
-
             Avalonia.Threading.Dispatcher.UIThread.Post(() =>
                 Install.Installer.CheckAndPromptAtStartup(MainWindowInstance));
 
@@ -443,10 +424,6 @@ public class App : Application
         Input = new LinuxInputHandler();
         Audio = new LinuxAudioControl();
         Display = new LinuxDisplayControl();
-
-        IntelUv = new IntelUndervolt();
-        if (IntelUv.IsAvailable)
-            Logger.WriteLine("Intel CPU undervolt: available (MSR 0x150 mailbox)");
 
         // Create mode controller (uses App.Wmi, App.Power, etc.)
         Mode = new ModeControl();
@@ -1274,14 +1251,6 @@ public class App : Application
             try
             { Task.Run(GHelper.Linux.Input.MKeyControl.ApplyAll); }
             catch { }
-
-            // The CPU loses the undervolt in sleep.
-            if (AppConfig.IsMode("auto_uv"))
-                Task.Run(() => Mode?.AutoCpuUndervolt());
-
-            // Resume can reset the codec controls.
-            if (AppConfig.Is(Platform.Linux.Cs35l56SoftVolume.ConfigKey))
-                Task.Run(Platform.Linux.Cs35l56SoftVolume.Sync);
 
         }
         catch (Exception ex)

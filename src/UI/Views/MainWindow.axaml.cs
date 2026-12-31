@@ -40,7 +40,6 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
-        panelAudio.IsVisible = false;
         Labels.LanguageChanged += () => Avalonia.Threading.Dispatcher.UIThread.Post(() => ApplyLabels());
         InitDonate();
 
@@ -118,7 +117,6 @@ public partial class MainWindow : Window
         // Also refreshes mode, GPU, screen, battery, keyboard and footer.
         ApplyLabels();
         RefreshFnLockButton();
-        RefreshAudioToggle();
         RefreshSensorData();
 
 
@@ -191,10 +189,6 @@ public partial class MainWindow : Window
 
         buttonColor1.SetValue(Avalonia.Controls.ToolTip.TipProperty, Labels.Get("color_primary"));
         buttonColor2.SetValue(Avalonia.Controls.ToolTip.TipProperty, Labels.Get("color_secondary"));
-
-        // Audio panel localisation.
-        Avalonia.Controls.ToolTip.SetTip(buttonAudioToggle,
-            Labels.Get("audio_toggle_tooltip"));
 
         // Refresh dynamic labels
         RefreshPerformanceMode();
@@ -1794,49 +1788,6 @@ public partial class MainWindow : Window
         else
         {
             _extraWindow.Activate();
-        }
-    }
-
-    /// <summary>
-    /// Click on the FN-Lock-style toggle at the right of the Microphone
-    /// header: starts or stops the audio helper. Persists the user's
-    /// intent so the state survives across launches.
-    /// </summary>
-    private void ButtonAudioToggle_Click(object? sender, RoutedEventArgs e)
-    {
-        Helpers.AudioHelper.Instance.ToggleMaster();
-        RefreshAudioToggle();
-    }
-
-
-
-    /// <summary>
-    /// Sync the FN-Lock-style toggle's label + style class to the helper's
-    /// actual running state. Called after toggles and from external paths
-    /// (hotkey, helper crash) to keep the visual honest.
-    /// </summary>
-    public void RefreshAudioToggle()
-    {
-        bool audioVisible = !Helpers.AppConfig.Is("disable_audio");
-        bool changed = panelAudio.IsVisible != audioVisible;
-        panelAudio.IsVisible = false;
-        buttonAudioToggle.IsVisible = audioVisible;
-
-        bool on = Helpers.AudioHelper.Instance.IsRunning;
-        labelAudioToggle.Text = on ? Labels.Get("audio_toggle_on") : Labels.Get("audio_toggle_off");
-        if (on && !buttonAudioToggle.Classes.Contains("audio-on"))
-            buttonAudioToggle.Classes.Add("audio-on");
-        else if (!on && buttonAudioToggle.Classes.Contains("audio-on"))
-            buttonAudioToggle.Classes.Remove("audio-on");
-
-        if (changed && _layoutReady)
-        {
-            Height = double.NaN;
-            SizeToContent = SizeToContent.Manual;
-            SizeToContent = SizeToContent.Height;
-            Dispatcher.UIThread.Post(
-                () => WindowPositioner.BottomRight(this),
-                DispatcherPriority.Loaded);
         }
     }
 
