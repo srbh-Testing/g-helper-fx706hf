@@ -57,7 +57,7 @@
 #define EC_POLL_US 100
 #define EC_GAP_US 20000 /* lpc: EC needs settle time after each transaction */
 #define EC_MAX_FANS 3
-#define EC_WATCHDOG_S 5 /* give the fans back after this long without a command */
+#define EC_WATCHDOG_S 8 /* give the fans back after this long without a command */
 
 #define EC_HID_VID 0x0B05
 #define EC_HID_PID 0x4543

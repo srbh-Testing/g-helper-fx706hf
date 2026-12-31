@@ -18,7 +18,7 @@ public static class ManualFanService
 
     private const int ActiveTickMs = 1000;
     private const int IdleTickMs = 3000;
-    private const int KeepAliveMs = 6000;
+    private const int KeepAliveMs = 2800;
     private const int HealthIntervalMs = 5000;
     private const int StallPwmThreshold = 80;
     private const int StallTicksLimit = 4;
