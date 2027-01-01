@@ -259,7 +259,6 @@ static char fx_dir[128];
 static int fx_fan_sel;
 static int fx_rpm_cache;
 static int fx_last_duty[2] = {-1, -1};
-static int fx_keepalive;
 
 static int fx_read_int(const char *attr, int *out)
 {
@@ -284,6 +283,15 @@ static int fx_write_int(const char *attr, int val)
     ssize_t w = write(fd, buf, (size_t)n);
     close(fd);
     return (w == n) ? 0 : -1;
+}
+
+static time_t fx_last_kick;
+
+static time_t fx_now_s(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec;
 }
 
 static int fx_open(void)
@@ -324,7 +332,7 @@ static int fx_open(void)
     fx_rpm_cache = 0;
     fx_last_duty[0] = -1;
     fx_last_duty[1] = -1;
-    fx_keepalive = 0;
+    fx_last_kick = 0;
     return 0;
 }
 
@@ -350,11 +358,12 @@ static int fx_xfer(int cmd, const unsigned char *data, int len, unsigned char *r
             int v = 2;
             if (fx_read_int("pwm1_enable", &v) != 0)
                 return -1;
-            /* Keep fx706_fan's 15s kernel watchdog fed when duty is steady */
-            if (v == 1 && fx_last_duty[0] >= 0 && ++fx_keepalive >= 5)
+            /* Keep fx706_fan's 15s kernel watchdog fed every ~5s (zero EC I/O in v2.1) */
+            if (v == 1 && fx_last_duty[0] >= 0)
             {
-                fx_write_int("pwm1", fx_last_duty[0]);
-                fx_keepalive = 0;
+                time_t now = fx_now_s();
+                if (now - fx_last_kick >= 5 && fx_write_int("pwm1", fx_last_duty[0]) == 0)
+                    fx_last_kick = now;
             }
             *reply = (v == 1) ? 1 : 0;
             return 0;
@@ -381,13 +390,16 @@ static int fx_xfer(int cmd, const unsigned char *data, int len, unsigned char *r
     {
         if (reg == EC_REG_MODE)
         {
-            fx_keepalive = 0;
             if (!val)
             {
                 fx_last_duty[0] = -1;
                 fx_last_duty[1] = -1;
+                fx_last_kick = 0;
             }
-            return fx_write_int("pwm1_enable", val ? 1 : 2);
+            int rc = fx_write_int("pwm1_enable", val ? 1 : 2);
+            if (rc == 0 && val)
+                fx_last_kick = fx_now_s();
+            return rc;
         }
         if (reg == EC_REG_FAN_SEL)
         {
@@ -403,7 +415,7 @@ static int fx_xfer(int cmd, const unsigned char *data, int len, unsigned char *r
             if (fx_write_int(attr, val) != 0)
                 return -1;
             fx_last_duty[fx_fan_sel] = val;
-            fx_keepalive = 0;
+            fx_last_kick = fx_now_s();
             return 0;
         }
     }
