@@ -63,13 +63,14 @@ public class LinuxAsusWmi : IHardwareControl
         //
         // Fan RPM: find hwmon that actually has fan1_input
         _asusFanRpmHwmonDir = SysfsHelper.FindHwmonByNameWithFile("fan1_input",
-                                  "asus", "asus_nb_wmi", "asus_custom_fan_curve")
+                                  "fx706_fan", "asus", "asus_nb_wmi", "asus_custom_fan_curve")
                            ?? SysfsHelper.FindHwmonByName("asus_nb_wmi")
                            ?? SysfsHelper.FindHwmonByName("asus");
 
         // Fan curves: prefer asus_custom_fan_curve (has pwm*_auto_point*), fallback to RPM hwmon
         _asusFanCurveHwmonDir = SysfsHelper.FindHwmonByName("asus_custom_fan_curve")
                              ?? SysfsHelper.FindHwmonByName("asus_nb_wmi")
+                             ?? SysfsHelper.FindHwmonByName("asus")
                              ?? _asusFanRpmHwmonDir;
 
         _asusBaseHwmonDir = SysfsHelper.FindHwmonByName("asus")
