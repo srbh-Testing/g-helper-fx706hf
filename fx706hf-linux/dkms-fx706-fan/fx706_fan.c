@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0
 #include <linux/acpi.h>
 #include <linux/delay.h>
+#include <linux/dmi.h>
 #include <linux/hwmon.h>
 #include <linux/init.h>
 #include <linux/io.h>
@@ -15,20 +16,34 @@
 #include <linux/suspend.h>
 #include <linux/workqueue.h>
 
-#define EC_DATA_PORT     0x25C
-#define EC_CMD_PORT      0x25D
-#define EC_STATUS_OBF    0x01
-#define EC_STATUS_IBF    0x02
-#define EC_POLL_MAX      250     /* ~30ms cap per wait */
-#define WATCHDOG_MS      15000
-#define RPM_CACHE_MS     500
-#define EC_ERR_LIMIT     3
-#define EC_BACKOFF_MS    5000
-#define GLK_TIMEOUT_MS   100
+#define EC_DATA_PORT      0x25C
+#define EC_CMD_PORT       0x25D
+#define EC_STATUS_OBF     0x01
+#define EC_STATUS_IBF     0x02
+#define EC_POLL_MAX       250     /* ~30ms cap per wait */
+#define WATCHDOG_MS       15000
+#define WATCHDOG_RETRY_MS 1000
+#define RESTORE_RETRIES   3
+#define RESTORE_DELAY_MS  20
+#define RPM_CACHE_MS      500
+#define EC_ERR_LIMIT      3
+#define EC_BACKOFF_MS     5000
+#define GLK_TIMEOUT_MS    100
 
 static bool allow_write;
 module_param(allow_write, bool, 0444);
 MODULE_PARM_DESC(allow_write, "Allow manual PWM writes (default: 0 = read-only)");
+
+static const struct dmi_system_id fx706_dmi_table[] __initconst = {
+	{
+		.ident = "ASUS TUF Gaming F17 FX706HF",
+		.matches = {
+			DMI_EXACT_MATCH(DMI_SYS_VENDOR, "ASUSTeK COMPUTER INC."),
+			DMI_EXACT_MATCH(DMI_BOARD_NAME, "FX706HF"),
+		},
+	},
+	{ }
+};
 
 struct fx706_data {
 	struct mutex lock;
@@ -305,6 +320,38 @@ static int ec_read_rpm_locked(struct fx706_data *d, int ch, long *rpm)
 	return ret;
 }
 
+static int fx706_disable_manual_locked(struct fx706_data *d, const char *reason)
+{
+	int attempt, ret = 0;
+
+	if (!d->manual_mode) {
+		fx706_invalidate_caches_locked(d);
+		return 0;
+	}
+
+	pr_info("fx706_fan: %s, restoring BIOS auto\n", reason);
+	for (attempt = 0; attempt < RESTORE_RETRIES; attempt++) {
+		bool glk_held = false;
+		u32 glk_handle = 0;
+
+		if (attempt > 0)
+			msleep(RESTORE_DELAY_MS);
+
+		ret = fx706_glk_lock(&glk_held, &glk_handle);
+		if (!ret) {
+			ret = ec_set_test_mode_raw(d, false);
+			fx706_glk_unlock(glk_held, glk_handle);
+		}
+		if (!ret)
+			return 0;
+		fx706_invalidate_caches_locked(d);
+	}
+
+	pr_err("fx706_fan: %s BIOS auto restore failed after %d attempts (%d)\n",
+	       reason, RESTORE_RETRIES, ret);
+	return ret;
+}
+
 static void fx706_watchdog_fn(struct work_struct *work)
 {
 	struct fx706_data *d = container_of(to_delayed_work(work),
@@ -320,10 +367,20 @@ static void fx706_watchdog_fn(struct work_struct *work)
 	}
 
 	if (time_after_eq(jiffies, d->last_kick + timeout)) {
-		pr_warn("fx706_fan: watchdog timeout (15s), restoring BIOS auto\n");
-		if (!fx706_glk_lock(&glk_held, &glk_handle)) {
-			ec_set_test_mode_raw(d, false);
+		int ret;
+
+		pr_warn_ratelimited("fx706_fan: watchdog timeout (15s), restoring BIOS auto\n");
+		ret = fx706_glk_lock(&glk_held, &glk_handle);
+		if (!ret) {
+			ret = ec_set_test_mode_raw(d, false);
 			fx706_glk_unlock(glk_held, glk_handle);
+		}
+		if (ret) {
+			fx706_invalidate_caches_locked(d);
+			pr_err_ratelimited("fx706_fan: watchdog restore failed (%d), retrying in %dms\n",
+					   ret, WATCHDOG_RETRY_MS);
+			mod_delayed_work(system_wq, &d->watchdog,
+					 msecs_to_jiffies(WATCHDOG_RETRY_MS));
 		}
 	} else {
 		mod_delayed_work(system_wq, &d->watchdog,
@@ -335,23 +392,12 @@ static void fx706_watchdog_fn(struct work_struct *work)
 static void fx706_restore_auto(struct fx706_data *d, const char *reason,
 			       bool mark_suspended, bool mark_shutdown)
 {
-	bool glk_held = false;
-	u32 glk_handle = 0;
-
 	mutex_lock(&d->lock);
 	if (mark_suspended)
 		d->suspended = true;
 	if (mark_shutdown)
 		d->shutting_down = true;
-	if (d->manual_mode) {
-		pr_info("fx706_fan: %s, restoring BIOS auto\n", reason);
-		if (!fx706_glk_lock(&glk_held, &glk_handle)) {
-			ec_set_test_mode_raw(d, false);
-			fx706_glk_unlock(glk_held, glk_handle);
-		}
-	} else {
-		fx706_invalidate_caches_locked(d);
-	}
+	fx706_disable_manual_locked(d, reason);
 	mutex_unlock(&d->lock);
 
 	cancel_delayed_work_sync(&d->watchdog);
@@ -368,6 +414,13 @@ static int fx706_pm_notify(struct notifier_block *nb, unsigned long action, void
 		d->suspended = false;
 		d->err_streak = 0;
 		fx706_invalidate_caches_locked(d);
+		if (d->manual_mode) {
+			if (fx706_disable_manual_locked(d, "post-resume")) {
+				d->last_kick = jiffies - msecs_to_jiffies(WATCHDOG_MS);
+				mod_delayed_work(system_wq, &d->watchdog,
+						 msecs_to_jiffies(WATCHDOG_RETRY_MS));
+			}
+		}
 		mutex_unlock(&d->lock);
 	}
 	return NOTIFY_DONE;
@@ -446,15 +499,23 @@ static int fx706_write(struct device *dev, enum hwmon_sensor_types type,
 	if (type == hwmon_pwm && attr == hwmon_pwm_enable) {
 		if (val != 1 && val != 2)
 			return -EINVAL;
-		if (val == 2) {
-			fx706_restore_auto(d, "manual disable", false, false);
-			return 0;
-		}
 
 		mutex_lock(&d->lock);
 		if (d->suspended || d->shutting_down) {
 			mutex_unlock(&d->lock);
 			return -EBUSY;
+		}
+		if (val == 2) {
+			ret = fx706_disable_manual_locked(d, "manual disable");
+			if (!ret) {
+				cancel_delayed_work(&d->watchdog);
+			} else {
+				d->last_kick = jiffies - msecs_to_jiffies(WATCHDOG_MS);
+				mod_delayed_work(system_wq, &d->watchdog,
+						 msecs_to_jiffies(WATCHDOG_RETRY_MS));
+			}
+			mutex_unlock(&d->lock);
+			return ret;
 		}
 		if (d->manual_mode) {
 			d->last_kick = jiffies;
@@ -570,6 +631,11 @@ static int __init fx706_init(void)
 	u8 ready = 0, cnt = 0;
 	int ret;
 
+	if (!dmi_check_system(fx706_dmi_table)) {
+		pr_err("fx706_fan: unsupported hardware (requires ASUS FX706HF)\n");
+		return -ENODEV;
+	}
+
 	if (!request_region(EC_DATA_PORT, 2, "fx706_fan")) {
 		pr_err("fx706_fan: I/O ports 0x%x-0x%x busy\n",
 		       EC_DATA_PORT, EC_CMD_PORT);
@@ -603,7 +669,7 @@ static int __init fx706_init(void)
 	}
 
 	g_data->fan_count = cnt;
-	pr_info("fx706_fan v2.0: EC ready=0x%02x, fan_count=%u, allow_write=%d (ACPI-GLK + suspend-gate + dedup)\n",
+	pr_info("fx706_fan v2.1: EC ready=0x%02x, fan_count=%u, allow_write=%d (DMI + ACPI-GLK + retry-failsafe)\n",
 		ready, cnt, allow_write);
 
 	g_data->pdev = platform_device_register_simple("fx706_fan", -1, NULL, 0);
@@ -648,13 +714,13 @@ static void __exit fx706_exit(void)
 	kfree(g_data);
 	g_data = NULL;
 	release_region(EC_DATA_PORT, 2);
-	pr_info("fx706_fan v2.0: unloaded cleanly\n");
+	pr_info("fx706_fan v2.1: unloaded cleanly\n");
 }
 
 module_init(fx706_init);
 module_exit(fx706_exit);
 
 MODULE_LICENSE("GPL");
-MODULE_VERSION("2.0");
+MODULE_VERSION("2.1");
 MODULE_AUTHOR("FX706HF Local");
 MODULE_DESCRIPTION("ASUS FX706HF Hardened EC Fan Controller (0x25C/0x25D)");
