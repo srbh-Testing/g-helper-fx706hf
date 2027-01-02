@@ -51,8 +51,7 @@ public partial class ExtraWindow : Window
             RefreshDisplay();
             RefreshGpuBackend();
             RefreshOther();
-            RefreshLenovo();
-            RefreshTrayIcons();
+                RefreshTrayIcons();
             RefreshPower();
             RefreshAppProfiles();
             RefreshSystemInfo();
@@ -64,11 +63,9 @@ public partial class ExtraWindow : Window
 
             StartBrightnessPolling();
         };
-        Speech.Dictation.Changed += OnDictationChanged;
         Closed += (_, _) =>
         {
             _brightnessTimer?.Stop();
-            Speech.Dictation.Changed -= OnDictationChanged;
         };
     }
 
@@ -172,7 +169,6 @@ public partial class ExtraWindow : Window
         InitApuMem();
 
         // XG Mobile dock controls. Visible only when a real dock is on the bus.
-        InitXgmPanel();
         InitNvidiaPowerdBattery();
         InitRenderModeCombo();
         // NixOS updates through nixos-rebuild, which installs the latest release.
@@ -189,7 +185,6 @@ public partial class ExtraWindow : Window
         foreach (var row in KeyRows())
             row.Label.Text = row.Text;
 
-        ApplySpeakerVolumeFixHint();
 
         // Power Management
         ToolTip.SetTip(panelEpp, Labels.Get("epp_tooltip"));
@@ -244,13 +239,6 @@ public partial class ExtraWindow : Window
         ApplySearch();
     }
 
-    /// <summary>Opens the Lighting tab and scrolls to the Slash Lighting section.</summary>
-    public void ShowSlashSettings()
-    {
-        textSearch.Text = "";
-        tabStrip.SelectedIndex = Array.IndexOf(_tabPanels, tabLighting);
-        Dispatcher.UIThread.Post(() => panelSlash.BringIntoView(), DispatcherPriority.Loaded);
-    }
 
     private void Search_KeyDown(object? sender, KeyEventArgs e)
     {
@@ -528,8 +516,6 @@ public partial class ExtraWindow : Window
         // Z13 rear-glow zone (independent device, PID 0x18C6) - own mode + color.
         InitRearLight();
 
-        // Slash LED bar (A-cover) - brightness, mode, power states.
-        InitSlash();
     }
 
     /// <summary>
@@ -599,103 +585,11 @@ public partial class ExtraWindow : Window
     }
 
     // SLASH LED BAR
-    private void InitSlash()
-    {
-        if (!Slash.IsSupported)
-        {
-            panelSlash.IsVisible = false;
-            return;
-        }
 
-        // Populate mode combo
-        comboSlashMode.Items.Clear();
-        int savedMode = Helpers.AppConfig.Get("slash_mode", Slash.ModeCode(AnimeMatrix.SlashMode.Flow));
-        int selectedIdx = 0;
-        for (int i = 0; i < Slash.AllModes.Length; i++)
-        {
-            var m = Slash.AllModes[i];
-            int code = Slash.ModeCode(m);
-            comboSlashMode.Items.Add(new ComboBoxItem { Content = Slash.ModeName(m), Tag = code });
-            if (code == savedMode)
-                selectedIdx = i;
-        }
-        comboSlashMode.SelectedIndex = selectedIdx;
 
-        // Load persisted state
-        checkSlashEnabled.IsChecked = Helpers.AppConfig.IsNotFalse("slash_enabled");
-        sliderSlashBrightness.Value = Helpers.AppConfig.Get("slash_brightness", 255);
-        labelSlashBrightnessVal.Text = ((int)sliderSlashBrightness.Value).ToString();
-        sliderSlashSpeed.Value = Helpers.AppConfig.Get("slash_interval", 0);
-        labelSlashSpeedVal.Text = ((int)sliderSlashSpeed.Value).ToString();
 
-        // Power states (default all on)
-        checkSlashBoot.IsChecked = Helpers.AppConfig.IsNotFalse("slash_show_boot");
-        checkSlashSleep.IsChecked = Helpers.AppConfig.IsNotFalse("slash_show_sleep");
-        checkSlashShutdown.IsChecked = Helpers.AppConfig.IsNotFalse("slash_show_shutdown");
-        checkSlashBattery.IsChecked = Helpers.AppConfig.IsNotFalse("slash_show_battery");
-        checkSlashLowBattery.IsChecked = Helpers.AppConfig.IsNotFalse("slash_show_low_battery");
-        checkSlashLidClosed.IsChecked = Helpers.AppConfig.IsNotFalse("slash_show_lid_closed");
 
-        panelSlash.IsVisible = true;
-    }
 
-    private void CheckSlashEnabled_Changed(object? sender, RoutedEventArgs e)
-    {
-        if (_suppressEvents)
-            return;
-        bool enabled = checkSlashEnabled.IsChecked == true;
-        Task.Run(() => Slash.SetEnabled(enabled));
-    }
-
-    private void SliderSlashBrightness_Changed(object? sender, Avalonia.Controls.Primitives.RangeBaseValueChangedEventArgs e)
-    {
-        if (_suppressEvents)
-            return;
-        int val = (int)sliderSlashBrightness.Value;
-        labelSlashBrightnessVal.Text = val.ToString();
-        Task.Run(() => Slash.SetBrightness(val));
-    }
-
-    private void ComboSlashMode_Changed(object? sender, SelectionChangedEventArgs e)
-    {
-        if (_suppressEvents)
-            return;
-        if (comboSlashMode.SelectedItem is ComboBoxItem item && item.Tag is int modeVal)
-            Task.Run(() => Slash.SetMode(modeVal));
-    }
-
-    private void SliderSlashSpeed_Changed(object? sender, Avalonia.Controls.Primitives.RangeBaseValueChangedEventArgs e)
-    {
-        if (_suppressEvents)
-            return;
-        int val = (int)sliderSlashSpeed.Value;
-        labelSlashSpeedVal.Text = val.ToString();
-        Task.Run(() => Slash.SetInterval(val));
-    }
-
-    private void CheckSlashPower_Changed(object? sender, RoutedEventArgs e)
-    {
-        if (_suppressEvents)
-            return;
-        if (sender is not CheckBox cb)
-            return;
-
-        string? key = cb.Name switch
-        {
-            "checkSlashBoot" => "slash_show_boot",
-            "checkSlashSleep" => "slash_show_sleep",
-            "checkSlashShutdown" => "slash_show_shutdown",
-            "checkSlashBattery" => "slash_show_battery",
-            "checkSlashLowBattery" => "slash_show_low_battery",
-            "checkSlashLidClosed" => "slash_show_lid_closed",
-            _ => null,
-        };
-        if (key != null)
-        {
-            bool enabled = cb.IsChecked == true;
-            Task.Run(() => Slash.SetPowerState(key, enabled));
-        }
-    }
 
     /// <summary>Update keyboard brightness slider from external change (physical Fn key press).</summary>
     public void RefreshKeyboardBrightness()
@@ -891,7 +785,7 @@ public partial class ExtraWindow : Window
         {
             if (actionId.StartsWith("screenpad_") && !Screenpad.IsAvailable())
                 continue;
-            if (actionId == "dictate" && !Speech.Dictation.Visible)
+            if (actionId == "dictate")
                 continue;
             combo.Items.Add(new ComboBoxItem { Content = Input.InputDispatcher.GetKeyActionDisplayName(actionId), Tag = actionId });
             if (actionId == currentAction)
@@ -1318,11 +1212,6 @@ public partial class ExtraWindow : Window
         checkSkipUpdatePrompt.IsChecked = Helpers.AppConfig.Is("skip_update_prompt");
         checkBetaChannel.IsChecked = Helpers.AppConfig.Is("beta_channel");
 
-        checkDisableAudio.IsChecked = Helpers.AppConfig.Is("disable_audio");
-        checkDisableAsr.IsVisible = Speech.AsrModel.Supported;
-        checkDisableAsr.IsChecked = Helpers.AppConfig.Is(Speech.Dictation.DisableKey);
-        borderAsr.IsVisible = Speech.Dictation.Visible;
-        RefreshSpeakerVolumeFix();
 
         // Disable OSD/notifications
         checkDisableOsd.IsChecked = Helpers.AppConfig.Is("disable_osd");
@@ -1335,24 +1224,15 @@ public partial class ExtraWindow : Window
         // Camera (Lenovo EC power gate when present, else the camera USB port)
         checkCamera.IsChecked = LinuxSystemIntegration.IsCameraEnabled();
 
-        // Touchpad (hide if not found; Lenovo EC gate preferred when registered)
-        if (Helpers.AppConfig.IsLenovoDevice() && Platform.Linux.Lenovo.LenovoDetection.HasTouchpadCtl())
+        var touchpadState = LinuxSystemIntegration.IsTouchpadEnabled();
+        if (touchpadState == null)
         {
-            checkTouchpad.IsVisible = true;
-            checkTouchpad.IsChecked = Platform.Linux.Lenovo.LenovoFeatures.GetTouchpad();
+            checkTouchpad.IsVisible = false;
         }
         else
         {
-            var touchpadState = LinuxSystemIntegration.IsTouchpadEnabled();
-            if (touchpadState == null)
-            {
-                checkTouchpad.IsVisible = false;
-            }
-            else
-            {
-                checkTouchpad.IsVisible = true;
-                checkTouchpad.IsChecked = touchpadState.Value;
-            }
+            checkTouchpad.IsVisible = true;
+            checkTouchpad.IsChecked = touchpadState.Value;
         }
 
         // Touchscreen (hide if not found)
@@ -1370,11 +1250,6 @@ public partial class ExtraWindow : Window
         RefreshDeepSleep();
         RefreshStatusLed();
 
-        checkDisableLogitech.IsChecked = Peripherals.PeripheralsProvider.LogitechDisabled;
-        buttonLogitechReceivers.IsVisible = !Peripherals.PeripheralsProvider.LogitechDisabled;
-        checkDisableAsusPeripherals.IsChecked = Peripherals.PeripheralsProvider.AsusPeripheralsDisabled;
-        checkDisableAsusHeadsets.IsChecked = Peripherals.Headset.HeadsetList.Disabled;
-
         // NumberPad button: visible when the touchpad hardware exists, even
         // with missing permissions (the window shows the actionable hints).
         try
@@ -1391,182 +1266,14 @@ public partial class ExtraWindow : Window
 
     //  LENOVO (Vantage-parity hardware toggles) 
 
-    private void RefreshLenovo()
-    {
-        if (!Helpers.AppConfig.IsLenovoDevice())
-            return;
 
-        // Conservation: proper on/off toggle (the slider mapping stays too)
-        bool hasConservation = Platform.Linux.Lenovo.LenovoDetection.HasChargeTypes()
-            || Platform.Linux.Lenovo.LenovoDetection.HasConservationMode();
-        checkLenovoConservation.IsVisible = hasConservation;
-        if (hasConservation)
-        {
-            checkLenovoConservation.Content =
-                $"Battery conservation mode (cap charge at ~{Platform.Linux.Lenovo.LinuxLenovoWmi.ConservationCap}%)";
-            checkLenovoConservation.IsChecked = Platform.Linux.Lenovo.LenovoFeatures.IsConservationActive();
-        }
 
-        bool hasRapid = Platform.Linux.Lenovo.LenovoDetection.HasRapidCharge();
-        checkLenovoRapidCharge.IsVisible = hasRapid;
-        labelLenovoRapidChargeHint.IsVisible = hasRapid;
-        if (hasRapid)
-        {
-            checkLenovoRapidCharge.IsChecked = Platform.Linux.Lenovo.LenovoFeatures.GetRapidCharge();
-        }
 
-        bool hasUsb = Platform.Linux.Lenovo.LenovoDetection.HasUsbCharging();
-        checkLenovoUsbCharging.IsVisible = hasUsb;
-        if (hasUsb)
-        {
-            checkLenovoUsbCharging.IsChecked = Platform.Linux.Lenovo.LenovoFeatures.GetUsbCharging();
-        }
 
-        bool hasFnLock = Platform.Linux.Lenovo.LenovoDetection.HasFnLock();
-        checkLenovoFnLock.IsVisible = hasFnLock;
-        if (hasFnLock)
-        {
-            checkLenovoFnLock.IsChecked = Platform.Linux.Lenovo.LenovoFeatures.GetFnLock();
-        }
 
-        var flip = Platform.Linux.Lenovo.LenovoFeatures.GetFlipToStart();
-        checkLenovoFlipToStart.IsVisible = flip != null;
-        if (flip != null)
-        {
-            checkLenovoFlipToStart.IsChecked = flip.Value;
-        }
 
-        bool hasExtreme = Platform.Linux.Lenovo.LenovoDetection.HasExtremeProfile();
-        checkLenovoExtremeTurbo.IsVisible = hasExtreme;
-        labelLenovoExtremeHint.IsVisible = hasExtreme;
-        if (hasExtreme)
-        {
-            checkLenovoExtremeTurbo.IsChecked =
-                Helpers.AppConfig.GetString("platform_profile_1") == Platform.Linux.Lenovo.LenovoDetection.ExtremeProfile();
-        }
 
-        bool hasMicFix = Platform.Linux.Lenovo.LenovoFeatures.IsMicBoostFixAvailable();
-        checkLenovoMicFix.IsVisible = hasMicFix;
-        labelLenovoMicFixHint.IsVisible = hasMicFix;
-        if (hasMicFix)
-        {
-            checkLenovoMicFix.IsChecked = Helpers.AppConfig.Is("lenovo_mic_boost_fix");
-        }
 
-        bool hasDust = Platform.Linux.Lenovo.LenovoFeatures.IsDustCleanSupported();
-        rowLenovoDustClean.IsVisible = hasDust;
-        if (hasDust)
-        {
-            labelLenovoDustCleanBtn.Text = Platform.Linux.Lenovo.LenovoFeatures.IsDustCleanRunning ? "Stop" : "Start";
-        }
-
-    }
-
-    private void CheckLenovoConservation_Changed(object? sender, RoutedEventArgs e)
-    {
-        if (_suppressEvents)
-            return;
-        bool on = checkLenovoConservation.IsChecked ?? false;
-        // Route through BatteryControl so the charge_limit config + main
-        // window slider stay coherent (cap = conservation, 100 = standard).
-        Battery.BatteryControl.SetBatteryChargeLimit(on ? Platform.Linux.Lenovo.LinuxLenovoWmi.ConservationCap : 100);
-        _suppressEvents = true;
-        RefreshLenovo();
-        _suppressEvents = false;
-    }
-
-    private void CheckLenovoRapidCharge_Changed(object? sender, RoutedEventArgs e)
-    {
-        if (_suppressEvents)
-            return;
-        bool on = checkLenovoRapidCharge.IsChecked ?? false;
-        // The kernel turns conservation off when rapid charge goes on, so the saved limit is 100% too.
-        if (Platform.Linux.Lenovo.LenovoFeatures.SetRapidCharge(on) && on)
-            Battery.BatteryControl.SetBatteryChargeLimit(100);
-        _suppressEvents = true;
-        RefreshLenovo();
-        _suppressEvents = false;
-    }
-
-    private void CheckLenovoUsbCharging_Changed(object? sender, RoutedEventArgs e)
-    {
-        if (_suppressEvents)
-            return;
-        Platform.Linux.Lenovo.LenovoFeatures.SetUsbCharging(checkLenovoUsbCharging.IsChecked ?? false);
-    }
-
-    private void CheckLenovoFnLock_Changed(object? sender, RoutedEventArgs e)
-    {
-        if (_suppressEvents)
-            return;
-        Platform.Linux.Lenovo.LenovoFeatures.SetFnLock(checkLenovoFnLock.IsChecked ?? false);
-    }
-
-    private void CheckLenovoFlipToStart_Changed(object? sender, RoutedEventArgs e)
-    {
-        if (_suppressEvents)
-            return;
-        bool on = checkLenovoFlipToStart.IsChecked ?? false;
-        Task.Run(() =>
-        {
-            bool ok = Platform.Linux.Lenovo.LenovoFeatures.SetFlipToStart(on);
-            if (!ok)
-            {
-                Avalonia.Threading.Dispatcher.UIThread.Post(() =>
-                {
-                    _suppressEvents = true;
-                    RefreshLenovo();
-                    _suppressEvents = false;
-                });
-            }
-        });
-    }
-
-    private void CheckLenovoExtremeTurbo_Changed(object? sender, RoutedEventArgs e)
-    {
-        if (_suppressEvents)
-            return;
-        bool on = checkLenovoExtremeTurbo.IsChecked ?? false;
-        // Rides the existing per-mode platform_profile override: Turbo (base
-        // mode 1) maps to the Extreme profile instead of Performance.
-        if (on && Platform.Linux.Lenovo.LenovoDetection.ExtremeProfile() is { } extreme)
-            Helpers.AppConfig.Set("platform_profile_1", extreme);
-        else
-            Helpers.AppConfig.Remove("platform_profile_1");
-        // Re-apply if currently in Turbo so the change takes effect now.
-        if (Mode.Modes.GetCurrentBase() == 1)
-            App.Mode?.SetPerformanceMode(persist: false);
-        RefreshPower();
-    }
-
-    private void CheckLenovoMicFix_Changed(object? sender, RoutedEventArgs e)
-    {
-        if (_suppressEvents)
-            return;
-        bool on = checkLenovoMicFix.IsChecked ?? false;
-        Helpers.AppConfig.Set("lenovo_mic_boost_fix", on ? 1 : 0);
-        if (on)
-            Task.Run(() => Platform.Linux.Lenovo.LenovoFeatures.ApplyMicBoostFix());
-    }
-
-    private void ButtonLenovoDustClean_Click(object? sender, RoutedEventArgs e)
-    {
-        if (Platform.Linux.Lenovo.LenovoFeatures.IsDustCleanRunning)
-        {
-            Platform.Linux.Lenovo.LenovoFeatures.StopDustClean();
-            labelLenovoDustCleanBtn.Text = "Start";
-            return;
-        }
-
-        Platform.Linux.Lenovo.LenovoFeatures.StartDustClean(30, () =>
-            Avalonia.Threading.Dispatcher.UIThread.Post(() =>
-            {
-                if (rowLenovoDustClean.IsVisible)
-                    labelLenovoDustCleanBtn.Text = "Start";
-            }));
-        labelLenovoDustCleanBtn.Text = "Stop";
-        App.System?.ShowNotification("Lenovo", "Dust cleaning: fans at maximum for 30 s", "preferences-system");
-    }
 
     // Status LED indicators (raw WMI only). Probe runs on a background
     // thread because the DSTS read is a privileged call.
@@ -2013,73 +1720,9 @@ public partial class ExtraWindow : Window
         UpdatesWindow.CheckForUpdateAtStartup(this);
     }
 
-    private void CheckDisableAudio_Changed(object? sender, RoutedEventArgs e)
-    {
-        if (_suppressEvents)
-            return;
-        bool disable = checkDisableAudio.IsChecked ?? false;
-        Helpers.AppConfig.Set("disable_audio", disable ? 1 : 0);
-        if (disable)
-        {
-            Helpers.AppConfig.Set("audio_enabled", 0);
-            if (Helpers.AudioHelper.Instance.IsRunning)
-                Helpers.AudioHelper.Instance.Stop();
-        }
-        App.MainWindowInstance?.RefreshAudioToggle();
-    }
 
-    private void CheckDisableAsr_Changed(object? sender, RoutedEventArgs e)
-    {
-        if (_suppressEvents)
-            return;
-        bool disable = checkDisableAsr.IsChecked ?? false;
-        Speech.Dictation.SetDisabled(disable);
-        borderAsr.IsVisible = !disable;
-    }
-
-    private Platform.Linux.Cs35l56SoftVolume.Card? _speakerCard;
-
-    private void RefreshSpeakerVolumeFix()
-    {
-        _speakerCard = Platform.Linux.Cs35l56SoftVolume.Detect();
-        panelSpeakerVolumeFix.IsVisible = _speakerCard != null;
-        if (_speakerCard == null)
-            return;
-        checkSpeakerVolumeFix.IsChecked = Helpers.AppConfig.Is(Platform.Linux.Cs35l56SoftVolume.ConfigKey);
-    }
-
-    // In ApplyLabels: the hint follows a language change.
-    private void ApplySpeakerVolumeFixHint()
-    {
-        if (_speakerCard == null)
-            return;
-        var hint = new List<string> { Labels.Get("speaker_volume_fix_hint") };
-        if (_speakerCard.WooferFollowsVolume == false)
-            hint.Add(Labels.Get("speaker_volume_fix_kernel"));
-        if (!Platform.Linux.Cs35l56SoftVolume.HasAmpFirmware(_speakerCard))
-            hint.Add(Labels.Get("speaker_volume_fix_firmware"));
-        if (!Platform.Linux.Cs35l56SoftVolume.HasAmixer())
-            hint.Add(Labels.Get("speaker_volume_fix_amixer"));
-        labelSpeakerVolumeFixHint.Text = string.Join("\n", hint);
-    }
-
-    private void CheckSpeakerVolumeFix_Changed(object? sender, RoutedEventArgs e)
-    {
-        if (_suppressEvents || _speakerCard == null)
-            return;
-        bool on = checkSpeakerVolumeFix.IsChecked ?? false;
-        Helpers.AppConfig.Set(Platform.Linux.Cs35l56SoftVolume.ConfigKey, on ? 1 : 0);
-        Task.Run(Platform.Linux.Cs35l56SoftVolume.Sync);
-    }
 
     // The dictate key can change in the speech panel; the key combos show it.
-    private void OnDictationChanged()
-    {
-        bool suppress = _suppressEvents;
-        _suppressEvents = true;
-        RefreshKeyBindingCombos();
-        _suppressEvents = suppress;
-    }
 
     private void CheckDisableOsd_Changed(object? sender, RoutedEventArgs e)
     {
@@ -2232,11 +1875,7 @@ public partial class ExtraWindow : Window
         if (_suppressEvents)
             return;
         bool enabled = checkTouchpad.IsChecked ?? true;
-        // Lenovo: ideapad EC touchpad gate when registered (touchpad_ctrl_via_ec=1).
-        if (Helpers.AppConfig.IsLenovoDevice() && Platform.Linux.Lenovo.LenovoDetection.HasTouchpadCtl())
-            Platform.Linux.Lenovo.LenovoFeatures.SetTouchpad(enabled);
-        else
-            LinuxSystemIntegration.SetTouchpadEnabled(enabled);
+        LinuxSystemIntegration.SetTouchpadEnabled(enabled);
         App.System?.ShowNotification(Labels.Get("touchpad"),
             enabled ? Labels.Get("enabled") : Labels.Get("disabled"),
             enabled ? "input-touchpad-on" : "input-touchpad-off");
@@ -2280,7 +1919,7 @@ public partial class ExtraWindow : Window
     private static string CanonicalProfileForMode(int baseMode) => baseMode switch
     {
         0 => "balanced",
-        1 => Platform.Linux.Lenovo.LenovoDetection.PerformanceProfile(),
+        1 => "performance",
         2 => "low-power",
         _ => "balanced"
     };
@@ -2500,8 +2139,6 @@ public partial class ExtraWindow : Window
         }
     }
 
-    private void ButtonLogitechReceivers_Click(object? sender, RoutedEventArgs e)
-        => ReceiverWindow.ShowOrActivate();
 
     private const string DocsUrl = "https://g-helper-linux.elevatech.xyz/docs/";
 
@@ -2723,15 +2360,7 @@ public partial class ExtraWindow : Window
         labelKernel.Text = Labels.Format("kernel_prefix", sys.GetKernelVersion());
 
         bool wmiLoaded = sys.IsPlatformDriverLoaded();
-        if (Helpers.AppConfig.IsLenovoDevice())
-        {
-            var (driver, loaded) = Platform.Linux.Lenovo.LenovoDetection.PlatformDriver();
-            labelAsusWmi.Text = $"{driver}: {(loaded ? "loaded" : "not loaded")}";
-        }
-        else
-        {
-            labelAsusWmi.Text = wmiLoaded ? Labels.Get("asus_wmi_loaded") : Labels.Get("asus_wmi_not_loaded");
-        }
+        labelAsusWmi.Text = wmiLoaded ? Labels.Get("asus_wmi_loaded") : Labels.Get("asus_wmi_not_loaded");
 
         // Feature detection
         var features = new List<string>();
@@ -2815,60 +2444,9 @@ public partial class ExtraWindow : Window
         App.MainWindowInstance?.RefreshScreenPublic();
     }
 
-    private void CheckDisableLogitech_Changed(object? sender, RoutedEventArgs e)
-    {
-        if (_suppressEvents)
-            return;
-        bool enabled = checkDisableLogitech.IsChecked ?? false;
-        buttonLogitechReceivers.IsVisible = !enabled;
-        if (enabled)
-            ReceiverWindow.CloseIfOpen();
-        RunPeripheralsConfigChange(checkDisableLogitech, "Logitech", enabled,
-            () => Peripherals.PeripheralsProvider.LogitechDisabled = enabled);
-    }
 
-    private void CheckDisableAsusPeripherals_Changed(object? sender, RoutedEventArgs e)
-    {
-        if (_suppressEvents)
-            return;
-        bool enabled = checkDisableAsusPeripherals.IsChecked ?? false;
-        RunPeripheralsConfigChange(checkDisableAsusPeripherals, "ASUS", enabled,
-            () => Peripherals.PeripheralsProvider.AsusPeripheralsDisabled = enabled);
-    }
 
-    private void CheckDisableAsusHeadsets_Changed(object? sender, RoutedEventArgs e)
-    {
-        if (_suppressEvents)
-            return;
-        bool enabled = checkDisableAsusHeadsets.IsChecked ?? false;
-        RunPeripheralsConfigChange(checkDisableAsusHeadsets, "ASUS headset", enabled,
-            () => Peripherals.Headset.HeadsetList.Disabled = enabled);
-    }
 
-    /// <summary>Runs the config change on a background thread so the UI
-    /// stays responsive. Toggle is disabled during the operation.</summary>
-    private static void RunPeripheralsConfigChange(
-        CheckBox toggle, string vendor, bool enabled, System.Action applyFlag)
-    {
-        toggle.IsEnabled = false;
-        Task.Run(() =>
-        {
-            try
-            {
-                applyFlag();
-                Helpers.Logger.WriteLine($"Peripherals: {vendor} disabled = {enabled}");
-                Peripherals.PeripheralsProvider.NotifyConfigChanged();
-            }
-            catch (System.Exception ex)
-            {
-                Helpers.Logger.WriteLine($"Peripherals: NotifyConfigChanged failed: {ex.Message}");
-            }
-            finally
-            {
-                Dispatcher.UIThread.Post(() => toggle.IsEnabled = true);
-            }
-        });
-    }
 
     // PERSISTENT ECO
 
@@ -3192,35 +2770,6 @@ public partial class ExtraWindow : Window
     // in but never enabled), and this UI is purely about controlling the
     // dock's own LED ring through report 0x5E.
 
-    private bool _suppressXgm;
-
-    private void InitXgmPanel()
-    {
-        bool present = USB.XGM.IsLightAvailable();
-        panelXGM.IsVisible = present || Helpers.AppConfig.Is("show_xgm_dev");
-        if (!present)
-            return;
-
-        // Brightness and mode are HID-only. On a dock reachable solely through
-        // the kernel LED class the slider would silently do nothing.
-        panelXgmBrightness.IsVisible = USB.XGM.IsConnected();
-
-        bool light = Helpers.AppConfig.Get("xmg_light", 1) == 1;
-        int brightness = Helpers.AppConfig.Get("xmg_brightness", 3);
-        if (brightness < 0)
-            brightness = 0;
-        if (brightness > 3)
-            brightness = 3;
-
-        _suppressXgm = true;
-        try
-        {
-            checkXGMLights.IsChecked = light;
-            sliderXgmBrightness.Value = brightness;
-            labelXgmBrightness.Text = brightness.ToString();
-        }
-        finally { _suppressXgm = false; }
-    }
 
     // nvidia-powerd on battery. Hidden entirely when the unit is not installed,
     // so machines without the NVIDIA stack do not see a dead toggle.
@@ -3254,35 +2803,5 @@ public partial class ExtraWindow : Window
             App.Power?.IsOnAcPower() ?? true));
     }
 
-    private void CheckXGMLights_Changed(object? sender, RoutedEventArgs e)
-    {
-        if (_suppressXgm)
-            return;
 
-        bool on = checkXGMLights.IsChecked == true;
-        Helpers.AppConfig.Set("xmg_light", on ? 1 : 0);
-
-        try
-        { USB.XGM.Light(on); }
-        catch (Exception ex) { Helpers.Logger.WriteLine($"XGM.Light: {ex.Message}"); }
-    }
-
-    private void SliderXgmBrightness_ValueChanged(object? sender,
-        Avalonia.Controls.Primitives.RangeBaseValueChangedEventArgs e)
-    {
-        int level = (int)Math.Round(e.NewValue);
-        if (level < 0)
-            level = 0;
-        if (level > 3)
-            level = 3;
-        labelXgmBrightness.Text = level.ToString();
-
-        if (_suppressXgm)
-            return;
-
-        Helpers.AppConfig.Set("xmg_brightness", level);
-        try
-        { USB.XGM.LightBrightness((byte)level); }
-        catch (Exception ex) { Helpers.Logger.WriteLine($"XGM.LightBrightness: {ex.Message}"); }
-    }
 }

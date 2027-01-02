@@ -18,7 +18,7 @@ public static class ManualFanService
 
     private const int ActiveTickMs = 1000;
     private const int IdleTickMs = 3000;
-    private const int KeepAliveMs = 6000;
+    private const int KeepAliveMs = 2800;
     private const int HealthIntervalMs = 5000;
     private const int StallPwmThreshold = 80;
     private const int StallTicksLimit = 4;
@@ -357,7 +357,7 @@ public static class ManualFanService
             AppConfig.Get("fan_avg", -1),
             hystUp > 0 ? hystUp : 3,
             hystDown > 0 ? hystDown : 3);
-        var step = _policy.Next(cpuTemp, gpuTemp, _fans, blend, Curve, boardTemp);
+        var step = _policy.Next(cpuTemp, gpuTemp, _fans, blend, Curve, boardTemp, fan => (int)Math.Ceiling(FanSensorControl.GetFanMinSpinPct(fan) * 2.55));
 
         if (step.GiveBack && step.Failsafe)
         {

@@ -25,7 +25,7 @@ REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 FX_DIR="$REPO_DIR/fx706hf-linux"
 TUNING_DIR="$FX_DIR/power-tuning"
 DKMS_SRC="$FX_DIR/dkms-fx706-fan"
-DKMS_VER="2.0"
+DKMS_VER="$(grep -m1 '^PACKAGE_VERSION=' "$DKMS_SRC/dkms.conf" | cut -d= -f2 | tr -d '"')"
 
 echo "=== [1/4] Dependencies ==="
 if [[ $TUNING_ONLY -eq 0 ]] && command -v apt-get >/dev/null 2>&1; then
@@ -70,6 +70,11 @@ sudo systemctl enable --now thermald 2>/dev/null || true
 if systemctl list-unit-files nvidia-powerd.service >/dev/null 2>&1; then
     sudo systemctl enable --now nvidia-powerd 2>/dev/null || true
 fi
+for svc in nvidia-suspend.service nvidia-resume.service nvidia-hibernate.service; do
+    if systemctl list-unit-files "$svc" >/dev/null 2>&1; then
+        sudo systemctl enable "$svc" 2>/dev/null || true
+    fi
+done
 if systemctl list-unit-files nvidia-persistenced.service >/dev/null 2>&1; then
     sudo systemctl disable --now nvidia-persistenced 2>/dev/null || true
     sudo systemctl mask nvidia-persistenced 2>/dev/null || true
@@ -102,9 +107,11 @@ fi
 
 echo ""
 echo "=== Done! Optional Fresh-Install Checks ==="
-echo "1. On a fresh install, rebuild initramfs once so NVIDIA RTD3 loads early:"
+echo "1. On a fresh install, rebuild initramfs once so NVIDIA RTD3 + S0ix load early:"
 echo "   sudo update-initramfs -u && sudo reboot"
-if ! grep -q "GSK_RENDERER=ngl" /etc/environment 2>/dev/null; then
+if ! grep -Eq "^GSK_RENDERER=(gl|ngl)$" /etc/environment 2>/dev/null; then
     echo "2. Recommended on GNOME Wayland (prevents GTK4 apps waking dGPU):"
-    echo "   echo 'GSK_RENDERER=ngl' | sudo tee -a /etc/environment"
+    echo "   echo 'GSK_RENDERER=gl' | sudo tee -a /etc/environment"
 fi
+echo "3. Optional SSD write-reduction (/etc/fstab): add noatime,commit=15 on ext4 mounts"
+echo "   and noatime on ntfs3 mounts (syncs with vm.dirty_writeback_centisecs=1500)."

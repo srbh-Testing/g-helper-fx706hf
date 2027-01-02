@@ -74,72 +74,6 @@ if ! command -v clang &>/dev/null; then
     [[ "$ans" =~ ^[Yy] ]] || exit 1
 fi
 
-# Build ghelper-audio (PipeWire audio helper for noise suppression + DSP chain).
-# Compiled as a tiny native helper, embedded into the AOT binary, extracted
-# at runtime by NativeLibExtractor. Vendored rnnoise (BSD-3) is GPL-3 compatible.
-AUDIO_HELPER_DIR="$SCRIPT_DIR/audio-helper"
-AUDIO_HELPER_BIN=""
-
-if ! command -v pkg-config &>/dev/null || \
-   ! pkg-config --exists libpipewire-0.3 2>/dev/null || \
-   ! command -v cc &>/dev/null; then
-    echo ""
-    echo "ERROR: Cannot build ghelper-audio — libpipewire-0.3 dev headers not found."
-    echo "  Install with:"
-    echo "    Ubuntu/Debian: sudo apt install libpipewire-0.3-dev pkg-config"
-    echo "    Fedora:        sudo dnf install pipewire-devel pkg-config"
-    echo "    Arch:          sudo pacman -S libpipewire pkg-config"
-    exit 1
-fi
-
-echo ""
-echo "Building ghelper-audio (PipeWire helper)..."
-(
-    cd "$AUDIO_HELPER_DIR"
-    make clean >/dev/null 2>&1
-    make -j"$(nproc 2>/dev/null || echo 2)"
-)
-if [[ -f "$AUDIO_HELPER_DIR/ghelper-audio" ]]; then
-    AUDIO_HELPER_BIN="$AUDIO_HELPER_DIR/ghelper-audio"
-    echo "  ghelper-audio built: $(du -sh "$AUDIO_HELPER_BIN" | cut -f1)"
-else
-    echo ""
-    echo "ERROR: ghelper-audio build failed — see make output above."
-    exit 1
-fi
-
-# Build wlr-randr (Wayland display tool — vendored v0.5.0, MIT license)
-WLR_RANDR_DIR="$SCRIPT_DIR/vendor/wlr-randr"
-WLR_RANDR_BIN=""
-
-if command -v wayland-scanner &>/dev/null && command -v cc &>/dev/null; then
-    WLR_VERSION=$(cat "$WLR_RANDR_DIR/VERSION" 2>/dev/null || echo "unknown")
-    echo ""
-    echo "Building wlr-randr v${WLR_VERSION}..."
-    (
-        cd "$WLR_RANDR_DIR"
-        wayland-scanner client-header \
-            protocol/wlr-output-management-unstable-v1.xml \
-            wlr-output-management-unstable-v1-client-protocol.h
-        wayland-scanner private-code \
-            protocol/wlr-output-management-unstable-v1.xml \
-            wlr-output-management-unstable-v1-protocol.c
-        cc -O2 -o wlr-randr main.c wlr-output-management-unstable-v1-protocol.c \
-            -I. -lwayland-client -lm
-        strip wlr-randr
-    )
-    if [[ -f "$WLR_RANDR_DIR/wlr-randr" ]]; then
-        WLR_RANDR_BIN="$WLR_RANDR_DIR/wlr-randr"
-        echo "  wlr-randr built: $(du -sh "$WLR_RANDR_BIN" | cut -f1)"
-    else
-        echo "WARNING: wlr-randr build failed (Wayland refresh rate switching unavailable)"
-    fi
-else
-    echo ""
-    echo "NOTE: wayland-scanner not found, skipping wlr-randr build."
-    echo "  Install with: sudo apt install libwayland-dev"
-fi
-
 # Build gpu-helper (root-only privileged GPU operations multiplexer, vendored)
 GPU_HELPER_DIR="$SCRIPT_DIR/vendor/gpu-helper"
 GPU_HELPER_BIN=""
@@ -179,7 +113,7 @@ if command -v cc &>/dev/null; then
         fi
 
         HELPER_SRCS="process_ops.c nvidia_ops.c pci_ops.c \
-                     wmi_ops.c ec_ops.c msr_ops.c lenovo_ops.c bpf_ops.c lsm_ops.c"
+                     wmi_ops.c ec_ops.c bpf_ops.c lsm_ops.c"
         cc -O2 -Wall -Wno-unused-result -DNDEBUG $BPF_DEFINE \
            -o gpu-helper gpu-helper.c $HELPER_SRCS \
            -ldl
@@ -281,12 +215,6 @@ for lib_spec in \
     echo "  Embedded $lib_name: $(du -sh "$EMBED_DIR/$lib_name" | cut -f1) (stripped, $pkg_name $pkg_ver)"
 done
 
-# Embed ghelper-audio helper if it was built
-if [[ -n "$AUDIO_HELPER_BIN" && -f "$AUDIO_HELPER_BIN" ]]; then
-    cp "$AUDIO_HELPER_BIN" "$EMBED_DIR/ghelper-audio"
-    echo "  Embedded ghelper-audio: $(du -sh "$EMBED_DIR/ghelper-audio" | cut -f1)"
-fi
-
 # Publish
 if (( USE_AOT )); then
     echo "[3/4] Compiling native AOT binary (this may take a minute)..."
@@ -321,18 +249,6 @@ else
     cp -r "$PUBLISH_DIR/." "$DIST_DIR/"
 fi
 chmod +x "$DIST_DIR/ghelper"
-
-# Clean wlr-randr build artifacts from vendor dir (binary is embedded in ghelper)
-if [[ -n "$WLR_RANDR_BIN" ]]; then
-    rm -f "$WLR_RANDR_DIR/wlr-randr" \
-          "$WLR_RANDR_DIR/wlr-output-management-unstable-v1-client-protocol.h" \
-          "$WLR_RANDR_DIR/wlr-output-management-unstable-v1-protocol.c"
-fi
-
-# Clean ghelper-audio build artifacts (binary is embedded)
-if [[ -n "$AUDIO_HELPER_BIN" ]]; then
-    (cd "$AUDIO_HELPER_DIR" && make clean >/dev/null 2>&1) || true
-fi
 
 # Clean gpu-helper build artifact from vendor dir (binary is embedded in ghelper)
 if [[ -n "$GPU_HELPER_BIN" ]]; then

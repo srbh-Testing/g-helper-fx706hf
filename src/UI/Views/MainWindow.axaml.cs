@@ -32,7 +32,6 @@ public partial class MainWindow : Window
     // Easter egg: click version label 7 times → arcade game
     private int _versionClickCount;
     private DateTime _versionClickStart;
-    private ArcadeWindow? _arcadeWindow;
 
     // Accent colors matching G-Helper's RForm.cs
     private static readonly IBrush AccentBrush = new SolidColorBrush(Color.Parse("#4CC2FF"));
@@ -41,8 +40,6 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
-        panelAudio.IsVisible = false;
-        Speech.Dictation.Changed += RefreshAudioToggle;
         Labels.LanguageChanged += () => Avalonia.Threading.Dispatcher.UIThread.Post(() => ApplyLabels());
         InitDonate();
 
@@ -59,17 +56,7 @@ public partial class MainWindow : Window
             {
                 _batteryRefreshCounter = 0;
                 RefreshBattery();
-                Task.Run(() =>
-                {
-                    Peripherals.PeripheralsProvider.RefreshBatteryForAllDevices();
-                    // Re-scan for BT devices (HidSharp misses BT hidraw).
-                    try
-                    { Peripherals.PeripheralsProvider.DetectAllMice(); }
-                    catch { }
-                    Avalonia.Threading.Dispatcher.UIThread.Post(VisualizePeripherals);
-                });
             }
-            PollXgmIfChanged();
             PollGpuBlockColdState();
             ApplyGpuBlockIndicator();
         };
@@ -94,25 +81,6 @@ public partial class MainWindow : Window
         };
 
         Platform.Linux.PlasmaPanels.Watch(this, () => WindowPositioner.BottomRight(this));
-
-        // ASUS mice: show a button per connected mouse, update on hot-plug,
-        // refresh battery readings whenever the window regains focus.
-        // Headsets and keyboards also update when they get ready or read their battery.
-        Peripherals.PeripheralsProvider.DeviceChanged += () =>
-            Avalonia.Threading.Dispatcher.UIThread.Post(VisualizePeripherals);
-        Peripherals.Headset.HeadsetList.Changed += () =>
-            Avalonia.Threading.Dispatcher.UIThread.Post(VisualizePeripherals);
-        Peripherals.Headset.HeadsetList.Updated += () =>
-            Avalonia.Threading.Dispatcher.UIThread.Post(VisualizePeripherals);
-        Peripherals.Keyboard.KeyboardList.Changed += () =>
-            Avalonia.Threading.Dispatcher.UIThread.Post(VisualizePeripherals);
-        Peripherals.Keyboard.KeyboardList.Updated += () =>
-            Avalonia.Threading.Dispatcher.UIThread.Post(VisualizePeripherals);
-        Activated += (_, _) => Task.Run(() =>
-        {
-            Peripherals.PeripheralsProvider.RefreshBatteryForAllDevices();
-            Avalonia.Threading.Dispatcher.UIThread.Post(VisualizePeripherals);
-        });
 
         // Start sensor refresh + populate UI on every show. Opened fires on the
         // first show AND on Show() after a Hide(), unlike Loaded which fires
@@ -149,23 +117,14 @@ public partial class MainWindow : Window
         // Also refreshes mode, GPU, screen, battery, keyboard and footer.
         ApplyLabels();
         RefreshFnLockButton();
-        RefreshAudioToggle();
-        RefreshAnimeMatrix();
-        RefreshSlash();
         RefreshSensorData();
-        RefreshAllyPanel();
 
-        VisualizePeripherals();
 
         // OSK header button: touch-first devices in desktop sessions only.
         // Game mode has Steam's overlay keyboard; desktops use the tray item.
         buttonOsk.IsVisible =
             (Helpers.AppConfig.IsHandheldDevice() || Platform.Linux.ImmutableOs.IsSteamOs)
             && !Platform.Linux.SteamShortcuts.IsSteamDeckGameMode;
-
-        // Arcade launcher: handhelds + SteamOS (gamepad-playable).
-        buttonArcade.IsVisible =
-            Helpers.AppConfig.IsHandheldDevice() || Platform.Linux.ImmutableOs.IsSteamOs;
 
         // Dev-only launchers for UI checks on machines without the
         // matching hardware: every app window, and force-show toggles
@@ -177,120 +136,8 @@ public partial class MainWindow : Window
 
     // Peripherals (ASUS + Logitech mice, ASUS headsets and keyboards)
 
-    /// <summary>One button per connected mouse, headset or keyboard (up to 3). Text only:
-    /// display name plus battery state. The whole panel is hidden when
-    /// no device is connected so the main window stays compact.</summary>
-    public void VisualizePeripherals()
-    {
-        var devices = Peripherals.PeripheralsProvider.SnapshotDevices();
-        var buttons = new[] { buttonPeripheral1, buttonPeripheral2, buttonPeripheral3 };
-        var labels = new[] { labelPeripheral1, labelPeripheral2, labelPeripheral3 };
 
-        // A plugged receiver with no device shown here: offer pairing.
-        bool showReceivers = !Peripherals.PeripheralsProvider.LogitechDisabled
-            && Peripherals.PeripheralsProvider.ReceiverPlugged
-            && !devices.Any(m => m is Peripherals.Logitech.LogitechReceiverMouse);
-        buttonReceivers.IsVisible = showReceivers;
 
-        bool shouldShow = devices.Count > 0 || showReceivers;
-        bool changed = panelPeripherals.IsVisible != shouldShow;
-        panelPeripherals.IsVisible = shouldShow;
-
-        if (shouldShow)
-        {
-            for (int i = 0; i < buttons.Length; i++)
-            {
-                if (i >= devices.Count)
-                {
-                    buttons[i].IsVisible = false;
-                    continue;
-                }
-
-                var device = devices[i];
-                string text = device.GetDisplayName();
-                if (device.IsDeviceReady && device.HasBattery() && device.Battery >= 0)
-                    text += device.Charging ? $"  {device.Battery}% +" : $"  {device.Battery}%";
-
-                labels[i].Text = text;
-                buttons[i].IsVisible = true;
-            }
-        }
-
-        if (changed && _layoutReady)
-        {
-            Height = double.NaN;
-            SizeToContent = SizeToContent.Manual;
-            SizeToContent = SizeToContent.Height;
-            Dispatcher.UIThread.Post(
-                () => WindowPositioner.BottomRight(this),
-                DispatcherPriority.Loaded);
-        }
-    }
-
-    private MouseWindow? _mouseWindow;
-    private HeadsetWindow? _headsetWindow;
-    private KeyboardWindow? _keyboardWindow;
-
-    private void ButtonReceivers_Click(object? sender, RoutedEventArgs e) => ReceiverWindow.ShowOrActivate();
-
-    private void ButtonPeripheral_Click(object? sender, RoutedEventArgs e)
-    {
-        int index = 0;
-        if (sender == buttonPeripheral2)
-            index = 1;
-        if (sender == buttonPeripheral3)
-            index = 2;
-
-        var devices = Peripherals.PeripheralsProvider.SnapshotDevices();
-        if (index < devices.Count && devices[index] is Peripherals.Headset.AsusHeadset headset)
-        {
-            if (_headsetWindow != null && _headsetWindow.IsVisible)
-            {
-                _headsetWindow.Close();
-                _headsetWindow = null;
-                return;
-            }
-            if (!headset.IsDeviceReady)
-                return;
-            _headsetWindow = new HeadsetWindow(headset);
-            if (Helpers.AppConfig.Is("topmost"))
-                _headsetWindow.Topmost = true;
-            WindowPositioner.LeftOf(_headsetWindow, this);
-            _headsetWindow.Show();
-            return;
-        }
-        var device = index < devices.Count ? devices[index] : null;
-
-        if (device is Peripherals.Keyboard.AsusKeyboard keyboard)
-        {
-            if (_keyboardWindow != null && _keyboardWindow.IsVisible)
-            {
-                _keyboardWindow.Close();
-                _keyboardWindow = null;
-                return;
-            }
-            _keyboardWindow = new KeyboardWindow(keyboard);
-            if (Helpers.AppConfig.Is("topmost"))
-                _keyboardWindow.Topmost = true;
-            WindowPositioner.CenterOfMainWindowOrPrimaryMonitor(_keyboardWindow);
-            _keyboardWindow.Show();
-            return;
-        }
-
-        var mouse = device as Peripherals.IMousePeripheral;
-        if (_mouseWindow != null && _mouseWindow.IsVisible)
-        {
-            _mouseWindow.Close();
-            _mouseWindow = null;
-            return;
-        }
-
-        _mouseWindow = new MouseWindow(mouse);
-        if (Helpers.AppConfig.Is("topmost"))
-            _mouseWindow.Topmost = true;
-        WindowPositioner.CenterOfMainWindowOrPrimaryMonitor(_mouseWindow);
-        _mouseWindow.Show();
-    }
 
     private DevWindowsWindow? _devWindowsWindow;
     private DevPanelsWindow? _devPanelsWindow;
@@ -330,17 +177,6 @@ public partial class MainWindow : Window
 
         ToolTip.SetTip(buttonOsk, Labels.Get("osk_tray_label"));
 
-        // Lenovo: the power button LED mirrors the firmware thermal mode -
-        // surface the color mapping as tooltips for discoverability.
-        if (Helpers.AppConfig.IsLenovoDevice())
-        {
-            ToolTip.SetTip(buttonSilent, "Quiet - power button LED: blue");
-            ToolTip.SetTip(buttonBalanced, "Balanced - power button LED: white");
-            ToolTip.SetTip(buttonTurbo,
-                Helpers.AppConfig.GetString("platform_profile_1", "") == Platform.Linux.Lenovo.LenovoDetection.ExtremeProfile()
-                    ? "Extreme (max-power) - power button LED: purple"
-                    : "Performance - power button LED: red");
-        }
         SetButtonText(buttonFans, Labels.Get("fans_power"));
         SetButtonText(buttonEco, Labels.Get("gpu_eco"));
         SetButtonText(buttonStandard, Labels.Get("gpu_standard"));
@@ -353,12 +189,6 @@ public partial class MainWindow : Window
 
         buttonColor1.SetValue(Avalonia.Controls.ToolTip.TipProperty, Labels.Get("color_primary"));
         buttonColor2.SetValue(Avalonia.Controls.ToolTip.TipProperty, Labels.Get("color_secondary"));
-
-        // Audio panel localisation.
-        Avalonia.Controls.ToolTip.SetTip(buttonAudio,
-            Labels.Get("audio_configure_chain"));
-        Avalonia.Controls.ToolTip.SetTip(buttonAudioToggle,
-            Labels.Get("audio_toggle_tooltip"));
 
         // Refresh dynamic labels
         RefreshPerformanceMode();
@@ -1446,18 +1276,6 @@ public partial class MainWindow : Window
         RefreshAuraCombos();
         UpdateColorButtons();
 
-        // A Spectrum keyboard can change its effect with its own keys: show
-        // the effect it runs on each refresh, as LLT does on each page show.
-        if (_auraInitialized && IsLenovoRgb)
-            Task.Run(() =>
-            {
-                if (USB.LenovoRgb.Reload())
-                    Dispatcher.UIThread.Post(() =>
-                    {
-                        RefreshAuraCombos();
-                        UpdateColorButtons();
-                    });
-            });
     }
 
     /// <summary>
@@ -1467,28 +1285,8 @@ public partial class MainWindow : Window
     public static bool InitAuraHardware()
     {
         if (_auraHardwareInitialized)
-            return Helpers.AppConfig.IsLenovoDevice() ? USB.LenovoRgb.IsAvailable() : Aura.IsAvailable();
+            return Aura.IsAvailable();
         _auraHardwareInitialized = true;
-
-        if (Helpers.AppConfig.IsLenovoDevice())
-        {
-            if (!USB.LenovoRgb.IsAvailable())
-            {
-                Helpers.Logger.WriteLine("No Lenovo RGB HID device found - RGB controls hidden");
-                return false;
-            }
-            Helpers.Logger.WriteLine($"Lenovo RGB keyboard found ({USB.LenovoRgb.Kind}) - initializing RGB controls");
-            USB.LenovoRgb.Init();
-            // Init() runs Apply() on a 4-zone keyboard; IsAvailable() now
-            // reflects whether the firmware accepted the write. False on SKUs
-            // that detect but reject SetFeature.
-            if (!USB.LenovoRgb.IsAvailable())
-            {
-                Helpers.Logger.WriteLine("Lenovo RGB apply failed - RGB controls hidden");
-                return false;
-            }
-            return true;
-        }
 
         if (!Aura.IsAvailable())
         {
@@ -1503,13 +1301,6 @@ public partial class MainWindow : Window
         // the handshake before they respond to any RGB commands.
         // Upstream G-Helper's Aura.Init() does this in InputDispatcher.AutoKeyboard().
         Aura.Init();
-
-        // Initialize the slash LED bar (A-cover) if this is a slash model.
-        // Slash uses the same HID bus but a different command protocol (0xD2-D8
-        // family vs AURA's 0xB3-B5). Safe to call on non-slash models (no-op).
-        // A main window Slash mode other than Extra is applied by AniMatrixControl.
-        if (Helpers.AppConfig.Get("matrix_running", 0) == 0)
-            Slash.Init();
 
         // Load saved values into static fields BEFORE applying to hardware
         Aura.Mode = (AuraMode)Helpers.AppConfig.Get("aura_mode");
@@ -1527,10 +1318,6 @@ public partial class MainWindow : Window
 
         return true;
     }
-
-    /// <summary>True when the RGB panel drives the Lenovo ITE backend
-    /// (LenovoRgb) instead of ASUS Aura.</summary>
-    private bool IsLenovoRgb => Helpers.AppConfig.IsLenovoDevice() && USB.LenovoRgb.IsAvailable();
 
     private void InitAura()
     {
@@ -1551,14 +1338,6 @@ public partial class MainWindow : Window
         panelAura.IsVisible = hasAura || Helpers.AppConfig.Is("show_aura_dev");
         if (!hasAura)
             return;
-
-        if (IsLenovoRgb)
-        {
-            InitLenovoRgbCombos();
-            _auraInitialized = true;
-            UpdateColorButtons();
-            return;
-        }
 
         _auraInitialized = true;
 
@@ -1605,18 +1384,6 @@ public partial class MainWindow : Window
 
     private void UpdateColorButtons()
     {
-        if (IsLenovoRgb)
-        {
-            buttonColor1.Background = new SolidColorBrush(
-                Color.FromRgb(USB.LenovoRgb.ColorR, USB.LenovoRgb.ColorG, USB.LenovoRgb.ColorB));
-            buttonColor2.Background = new SolidColorBrush(
-                Color.FromRgb(USB.LenovoRgb.Color2R, USB.LenovoRgb.Color2G, USB.LenovoRgb.Color2B));
-            buttonColor1.IsVisible = USB.LenovoRgb.UsesColor();
-            buttonColor2.IsVisible = USB.LenovoRgb.HasSecondColor();
-            comboAuraSpeed.IsVisible = USB.LenovoRgb.UsesSpeed();
-            return;
-        }
-
         buttonColor1.Background = new SolidColorBrush(
             Color.FromRgb(Aura.ColorR, Aura.ColorG, Aura.ColorB));
         buttonColor2.Background = new SolidColorBrush(
@@ -1634,53 +1401,14 @@ public partial class MainWindow : Window
         // dropdown; diverges from upstream which always shows speed.
         comboAuraSpeed.IsVisible = Aura.UsesSpeed();
 
-        // The key editor belongs to the Custom mode; it closes when the mode changes, also by hotkey.
-        if (Aura.Mode != AuraMode.Custom)
-            _auraKeysWindow?.Close();
     }
 
-    /// <summary>Populate the mode/speed combos from the Lenovo RGB backend.</summary>
-    private void InitLenovoRgbCombos()
-    {
-        _suppressAuraEvents = true;
-
-        comboAuraMode.Items.Clear();
-        int selectedIdx = 0, idx = 0;
-        foreach (var kv in USB.LenovoRgb.GetModes())
-        {
-            comboAuraMode.Items.Add(new ComboBoxItem { Content = kv.Value, Tag = kv.Key });
-            if (kv.Key == USB.LenovoRgb.ModeId)
-                selectedIdx = idx;
-            idx++;
-        }
-        comboAuraMode.SelectedIndex = selectedIdx;
-
-        comboAuraSpeed.Items.Clear();
-        selectedIdx = 0;
-        idx = 0;
-        foreach (var kv in USB.LenovoRgb.GetSpeeds())
-        {
-            comboAuraSpeed.Items.Add(new ComboBoxItem { Content = kv.Value, Tag = kv.Key });
-            if (kv.Key == USB.LenovoRgb.Speed)
-                selectedIdx = idx;
-            idx++;
-        }
-        comboAuraSpeed.SelectedIndex = selectedIdx;
-
-        _suppressAuraEvents = false;
-    }
 
     /// <summary>Rebuild Aura mode/speed combo items with current language strings.</summary>
     private void RefreshAuraCombos()
     {
         if (!_auraInitialized)
             return;
-
-        if (IsLenovoRgb)
-        {
-            InitLenovoRgbCombos();
-            return;
-        }
 
         _suppressAuraEvents = true;
 
@@ -1720,14 +1448,6 @@ public partial class MainWindow : Window
             return;
         if (comboAuraMode.SelectedItem is ComboBoxItem item && item.Tag is int modeVal)
         {
-            if (IsLenovoRgb)
-            {
-                Helpers.Logger.WriteLine($"Lenovo RGB mode changed -> {item.Content}");
-                USB.LenovoRgb.SetMode(modeVal);
-                UpdateColorButtons();
-                ApplyAuraAsync();
-                return;
-            }
             Helpers.Logger.WriteLine($"AURA mode changed → {(AuraMode)modeVal}");
             Helpers.AppConfig.Set("aura_mode", modeVal);
             Aura.Mode = (AuraMode)modeVal;
@@ -1742,13 +1462,6 @@ public partial class MainWindow : Window
             return;
         if (comboAuraSpeed.SelectedItem is ComboBoxItem item && item.Tag is int speedVal)
         {
-            if (IsLenovoRgb)
-            {
-                Helpers.AppConfig.Set("lenovo_rgb_speed", speedVal);
-                USB.LenovoRgb.Speed = speedVal;
-                ApplyAuraAsync();
-                return;
-            }
             Helpers.AppConfig.Set("aura_speed", speedVal);
             Aura.Speed = (AuraSpeed)speedVal;
             ApplyAuraAsync();
@@ -1757,27 +1470,6 @@ public partial class MainWindow : Window
 
     private void ButtonColor1_Click(object? sender, RoutedEventArgs e)
     {
-        if (IsLenovoRgb)
-        {
-            ShowColorPicker("lenovo_rgb_color", USB.LenovoRgb.ColorR, USB.LenovoRgb.ColorG, USB.LenovoRgb.ColorB, (r, g, b) =>
-            {
-                USB.LenovoRgb.ColorR = r;
-                USB.LenovoRgb.ColorG = g;
-                USB.LenovoRgb.ColorB = b;
-                Helpers.AppConfig.Set("lenovo_rgb_color", USB.LenovoRgb.GetColorArgb());
-                UpdateColorButtons();
-                ApplyAuraAsync();
-            });
-            return;
-        }
-
-        // Custom mode: the color button opens the key editor.
-        if (Aura.Mode == AuraMode.Custom)
-        {
-            ToggleAuraKeys();
-            return;
-        }
-
         ShowColorPicker("aura_color", Aura.ColorR, Aura.ColorG, Aura.ColorB, (r, g, b) =>
         {
             Aura.ColorR = r;
@@ -1789,39 +1481,9 @@ public partial class MainWindow : Window
         });
     }
 
-    private AuraKeysWindow? _auraKeysWindow;
-
-    private void ToggleAuraKeys()
-    {
-        if (_auraKeysWindow is { IsVisible: true })
-        {
-            _auraKeysWindow.Close();
-            _auraKeysWindow = null;
-            return;
-        }
-        _auraKeysWindow = new AuraKeysWindow();
-        if (Helpers.AppConfig.Is("topmost"))
-            _auraKeysWindow.Topmost = true;
-        WindowPositioner.CenterOfMainWindowOrPrimaryMonitor(_auraKeysWindow);
-        _auraKeysWindow.Show();
-    }
 
     private void ButtonColor2_Click(object? sender, RoutedEventArgs e)
     {
-        if (IsLenovoRgb)
-        {
-            ShowColorPicker("lenovo_rgb_color2", USB.LenovoRgb.Color2R, USB.LenovoRgb.Color2G, USB.LenovoRgb.Color2B, (r, g, b) =>
-            {
-                USB.LenovoRgb.Color2R = r;
-                USB.LenovoRgb.Color2G = g;
-                USB.LenovoRgb.Color2B = b;
-                Helpers.AppConfig.Set("lenovo_rgb_color2", USB.LenovoRgb.GetColor2Argb());
-                UpdateColorButtons();
-                ApplyAuraAsync();
-            });
-            return;
-        }
-
         ShowColorPicker("aura_color2", Aura.Color2R, Aura.Color2G, Aura.Color2B, (r, g, b) =>
         {
             Aura.Color2R = r;
@@ -1842,22 +1504,17 @@ public partial class MainWindow : Window
     /// </summary>
     private void ShowColorPicker(string configKey, byte initR, byte initG, byte initB, Action<byte, byte, byte> onColorSet)
     {
-        bool allowRandom = configKey == "aura_color" && Aura.HasRandomColor()
-            || configKey == "lenovo_rgb_color" && USB.LenovoRgb.HasRandomColor();
+        bool allowRandom = configKey == "aura_color" && Aura.HasRandomColor();
         ColorPicker.Show(this, initR, initG, initB, onColorSet, allowRandom);
     }
 
     private void ApplyAuraAsync()
     {
-        bool lenovo = IsLenovoRgb;
         Task.Run(() =>
         {
             try
             {
-                if (lenovo)
-                    USB.LenovoRgb.Apply();
-                else
-                    Aura.ApplyAura();
+                Aura.ApplyAura();
             }
             catch (Exception ex)
             {
@@ -1891,109 +1548,11 @@ public partial class MainWindow : Window
 
     // AnimeMatrix / Slash LED
 
-    /// <summary>
-    /// Show the AnimeMatrix panel if a device is detected or the dev
-    /// checkbox (<c>show_anime_matrix_dev</c>) is enabled.
-    /// </summary>
-    public void RefreshAnimeMatrix()
-    {
-        bool devMode = Helpers.AppConfig.Is("show_anime_matrix_dev");
-        bool hasDevice = App.AnimeMatrix?.deviceMatrix is not null;
-        bool show = devMode || hasDevice || Helpers.AppConfig.IsAnimeMatrix();
 
-        panelAnimeMatrix.IsVisible = show;
 
-        if (!show)
-            return;
 
-        // Sync combos to saved config
-        int mode = Helpers.AppConfig.Get("matrix_running", 0);
-        if (mode >= 0 && mode < comboMatrixMode.ItemCount)
-            comboMatrixMode.SelectedIndex = mode;
 
-        int bright = Helpers.AppConfig.Get("matrix_brightness", 2);
-        if (bright >= 0 && bright < comboMatrixBrightness.ItemCount)
-            comboMatrixBrightness.SelectedIndex = bright;
-    }
 
-    /// <summary>
-    /// Show the Slash Lighting panel on Slash models or when the dev
-    /// checkbox (<c>show_slash_dev</c>) is enabled. Its combos set the same
-    /// matrix_running and matrix_brightness as the AnimeMatrix panel.
-    /// </summary>
-    public void RefreshSlash()
-    {
-        bool show = Helpers.AppConfig.IsSlash() || Helpers.AppConfig.Is("show_slash_dev");
-
-        panelSlash.IsVisible = show;
-
-        if (!show)
-            return;
-
-        if (comboSlashMode.ItemCount == 1)
-            foreach (var slashMode in Slash.PanelModes)
-                comboSlashMode.Items.Add(Slash.ModeName(slashMode));
-
-        int mode = Helpers.AppConfig.Get("matrix_running", 0);
-        if (mode >= 0 && mode < comboSlashMode.ItemCount)
-            comboSlashMode.SelectedIndex = mode;
-
-        // With Extra (item 0) the Extra window sets the brightness.
-        comboSlashBrightness.IsEnabled = comboSlashMode.SelectedIndex != 0;
-
-        // AniMatrixControl.SetSlash reads 0 (Off) when the key is not set.
-        int bright = Helpers.AppConfig.Get("matrix_brightness", 0);
-        if (bright >= 0 && bright < comboSlashBrightness.ItemCount)
-            comboSlashBrightness.SelectedIndex = bright;
-    }
-
-    private void ComboMatrixMode_SelectionChanged(object? sender, Avalonia.Controls.SelectionChangedEventArgs e)
-    {
-        if (!_layoutReady)
-            return;
-        int mode = ((ComboBox)sender!).SelectedIndex;
-        Helpers.AppConfig.Set("matrix_running", mode);
-        App.AnimeMatrix?.SetDevice();
-        if (sender == comboSlashMode)
-            comboSlashBrightness.IsEnabled = mode != 0;
-        else if (_matrixWindow?.IsVisible == true)
-            _matrixWindow.RefreshMode();
-        else if (mode == AnimeMatrix.AniMatrixControl.ModeText)
-            ButtonMatrixSettings_Click(sender, new RoutedEventArgs());
-    }
-
-    private void ComboMatrixBrightness_SelectionChanged(object? sender, Avalonia.Controls.SelectionChangedEventArgs e)
-    {
-        if (!_layoutReady)
-            return;
-        int bright = ((ComboBox)sender!).SelectedIndex;
-        Helpers.AppConfig.Set("matrix_brightness", bright);
-        App.AnimeMatrix?.SetDevice();
-    }
-
-    private void ButtonSlashSettings_Click(object? sender, RoutedEventArgs e)
-    {
-        ButtonExtra_Click(sender, e);
-        _extraWindow?.ShowSlashSettings();
-    }
-
-    private MatrixWindow? _matrixWindow;
-
-    private void ButtonMatrixSettings_Click(object? sender, RoutedEventArgs e)
-    {
-        if (_matrixWindow == null || !_matrixWindow.IsVisible)
-        {
-            _matrixWindow = new MatrixWindow();
-            if (Helpers.AppConfig.Is("topmost"))
-                _matrixWindow.Topmost = true;
-            WindowPositioner.CenterOfMainWindowOrPrimaryMonitor(_matrixWindow);
-            _matrixWindow.Show();
-        }
-        else
-        {
-            _matrixWindow.Activate();
-        }
-    }
 
     // Battery
 
@@ -2167,9 +1726,6 @@ public partial class MainWindow : Window
         // Version + model in footer
         labelVersion.Text = Labels.Format("version_prefix", Helpers.AppConfig.AppVersion, model);
 
-        // Play glyph + localized game title.
-        labelArcade.Text = "\u25B6  " + Labels.Get("arcade_game_title");
-
         // Check autostart status from config (suppress to avoid re-writing .desktop file)
         _suppressEvents = true;
         checkStartup.IsChecked = Helpers.AppConfig.IsNotFalse("autostart");
@@ -2181,15 +1737,7 @@ public partial class MainWindow : Window
         labelSysKernel.Text = Labels.Format("kernel_prefix", sys.GetKernelVersion());
 
         bool wmiLoaded = sys.IsPlatformDriverLoaded();
-        if (Helpers.AppConfig.IsLenovoDevice())
-        {
-            var (driver, loaded) = Platform.Linux.Lenovo.LenovoDetection.PlatformDriver();
-            labelSysWmi.Text = $"{driver}: {(loaded ? "loaded" : "not loaded")}";
-        }
-        else
-        {
-            labelSysWmi.Text = wmiLoaded ? Labels.Get("asus_wmi_loaded") : Labels.Get("asus_wmi_not_loaded");
-        }
+        labelSysWmi.Text = wmiLoaded ? Labels.Get("asus_wmi_loaded") : Labels.Get("asus_wmi_not_loaded");
 
         var features = new List<string>();
         var wmi = App.Wmi;
@@ -2243,285 +1791,19 @@ public partial class MainWindow : Window
         }
     }
 
-    private AudioWindow? _audioWindow;
 
-    /// <summary>
-    /// Click on the FN-Lock-style toggle at the right of the Microphone
-    /// header: starts or stops the audio helper. Persists the user's
-    /// intent so the state survives across launches.
-    /// </summary>
-    private void ButtonAudioToggle_Click(object? sender, RoutedEventArgs e)
-    {
-        Helpers.AudioHelper.Instance.ToggleMaster();
-        RefreshAudioToggle();
-        _audioWindow?.RefreshFromMain();
-    }
 
-    private AsrWindow? _asrWindow;
 
-    private void ButtonAsr_Click(object? sender, RoutedEventArgs e)
-    {
-        if (_asrWindow == null || !_asrWindow.IsVisible)
-        {
-            _asrWindow = new AsrWindow();
-            if (Helpers.AppConfig.Is("topmost"))
-                _asrWindow.Topmost = true;
-            WindowPositioner.CenterOfMainWindowOrPrimaryMonitor(_asrWindow);
-            _asrWindow.Show();
-        }
-        else
-        {
-            _asrWindow.Activate();
-        }
-    }
 
-    /// <summary>
-    /// Click on the chain-configuration button below the toggle: opens the
-    /// dedicated audio window. Never changes the helper's running state.
-    /// </summary>
-    private void ButtonAudio_Click(object? sender, RoutedEventArgs e)
-    {
-        if (_audioWindow == null || !_audioWindow.IsVisible)
-        {
-            _audioWindow = new AudioWindow();
-            if (Helpers.AppConfig.Is("topmost"))
-                _audioWindow.Topmost = true;
-            WindowPositioner.CenterOfMainWindowOrPrimaryMonitor(_audioWindow);
-            _audioWindow.Show();
-        }
-        else
-        {
-            _audioWindow.Activate();
-        }
-    }
-
-    /// <summary>
-    /// Sync the FN-Lock-style toggle's label + style class to the helper's
-    /// actual running state. Called after toggles and from external paths
-    /// (hotkey, helper crash) to keep the visual honest.
-    /// </summary>
-    public void RefreshAudioToggle()
-    {
-        // With the virtual microphone disabled, the row stays for the speech to text button.
-        bool audioVisible = !Helpers.AppConfig.Is("disable_audio");
-        bool asrVisible = Speech.Dictation.Visible;
-        bool changed = panelAudio.IsVisible != (audioVisible || asrVisible);
-        panelAudio.IsVisible = false;
-        buttonAudio.IsVisible = buttonAudioToggle.IsVisible = audioVisible;
-        buttonAsr.IsVisible = asrVisible;
-        buttonAsr.Classes.Set("audio-on", Speech.Dictation.On);
-
-        bool on = Helpers.AudioHelper.Instance.IsRunning;
-        labelAudioToggle.Text = on ? Labels.Get("audio_toggle_on") : Labels.Get("audio_toggle_off");
-        if (on && !buttonAudioToggle.Classes.Contains("audio-on"))
-            buttonAudioToggle.Classes.Add("audio-on");
-        else if (!on && buttonAudioToggle.Classes.Contains("audio-on"))
-            buttonAudioToggle.Classes.Remove("audio-on");
-
-        if (changed && _layoutReady)
-        {
-            Height = double.NaN;
-            SizeToContent = SizeToContent.Manual;
-            SizeToContent = SizeToContent.Height;
-            Dispatcher.UIThread.Post(
-                () => WindowPositioner.BottomRight(this),
-                DispatcherPriority.Loaded);
-        }
-    }
-
-    private HandheldWindow? _handheldWindow;
-
-    /// <summary>Show the Ally panel + prime its labels when on RC71L/RC72L.</summary>
-    public void RefreshAllyPanel()
-    {
-        bool isAlly = Helpers.AppConfig.IsAlly();
-        panelAlly.IsVisible = isAlly || Helpers.AppConfig.Is("show_ally_dev");
-
-        // Hide the laptop GPU mode buttons (Eco / Standard / Optimized /
-        // Ultimate) on Ally - there's no MUX and no dGPU. Match Windows
-        // g-helper Settings.cs:1810-1821 which does the same thing.
-        panelGpuModes.IsVisible = !isAlly;
-
-        // Show / hide the GPU section title differently on Ally - the simple
-        // "GPU Mode: …" text is replaced by a fixed "GPU" so we don't show a
-        // status that doesn't apply.
-        if (isAlly && labelGPU != null)
-        {
-            labelGPU.Text = "GPU";
-        }
-
-        // XG Mobile (eGPU dock)
-        RefreshXgMobile();
-
-        if (!isAlly)
-            return;
-
-        // Controller mode label - localized via i18n.
-        var saved = (Ally.ControllerMode)Helpers.AppConfig.Get(
-            "controller_mode", (int)Ally.ControllerMode.Auto);
-        string modeLabel = saved switch
-        {
-            Ally.ControllerMode.Auto => Labels.Get("controller_mode_auto"),
-            Ally.ControllerMode.Gamepad => Labels.Get("controller_mode_gamepad"),
-            Ally.ControllerMode.Mouse => Labels.Get("controller_mode_mouse"),
-            Ally.ControllerMode.WASD => Labels.Get("controller_mode_wasd"),
-            Ally.ControllerMode.Skip => Labels.Get("controller_mode_skip"),
-            _ => "?",
-        };
-        labelControllerMode.Text = Labels.Format("ally_mode_label_format", modeLabel);
-
-        // Backlight label (kbd brightness 0..3 → 0/33/66/100%).
-        int br = App.Wmi?.GetKeyboardBrightness() ?? 0;
-        labelAllyBacklight.Text = Labels.Format("ally_backlight_label_format",
-            (int)Math.Round(br * 33.33));
-
-        // iGPU sensors (refreshed lazily; the existing tray sensor timer
-        // could also call this, but for now a one-shot on panel show is
-        // enough to verify rendering).
-        int? busy = Gpu.AMD.LinuxAmdGpuMetrics.GetIgpuBusyPercent();
-        float? power = Gpu.AMD.LinuxAmdGpuMetrics.GetIgpuPowerWatts();
-        if (busy != null || power != null)
-        {
-            labelAllyMetrics.Text =
-                (busy != null ? $"{busy}% " : "") +
-                (power != null ? $"{power.Value:0.0}W" : "");
-        }
-    }
-
-    private void ButtonControllerMode_Click(object? sender, RoutedEventArgs e)
-    {
-        var ally = App.Ally;
-        if (ally == null)
-            return;
-        ally.ToggleMode();
-        RefreshAllyPanel();
-    }
-
-    private void ButtonAllyBacklight_Click(object? sender, RoutedEventArgs e)
-    {
-        var ally = App.Ally;
-        if (ally == null)
-            return;
-        ally.ToggleBacklight();
-        RefreshAllyPanel();
-    }
-
-    private void ButtonOpenHandheld_Click(object? sender, RoutedEventArgs e)
-    {
-        if (_handheldWindow == null || !_handheldWindow.IsVisible)
-        {
-            _handheldWindow = new HandheldWindow();
-            if (Helpers.AppConfig.Is("topmost"))
-                _handheldWindow.Topmost = true;
-            WindowPositioner.CenterOfMainWindowOrPrimaryMonitor(_handheldWindow);
-            _handheldWindow.Show();
-        }
-        else
-        {
-            _handheldWindow.Activate();
-        }
-    }
 
     /// <summary>
     /// Last-known snapshot of the kernel-reported dock state, used by the
     /// hot-plug poll timer to decide when to call <see cref="RefreshXgMobile"/>.
     /// "0", "1", or null when the attribute is unreadable.
     /// </summary>
-    private string? _xgmConnectedSnapshot;
-    private string? _xgmEnabledSnapshot;
 
     /// <summary>True while a toggle is in flight (15 s settle window).</summary>
-    private bool _xgmToggling;
 
-    /// <summary>
-    /// Refresh the XG Mobile dock button. Reads <c>egpu_connected</c> from
-    /// either the legacy asus-nb-wmi sysfs node or the asus-armoury fw-attr
-    /// (whichever is exposed by the running kernel). When the value is 1
-    /// the dock is physically attached and we expose a button that toggles
-    /// <c>egpu_enable</c>. Visibility is NOT gated on the model - any ROG
-    /// laptop with the XG Mobile receptacle (Flow X13/X16/Z13, Strix XG,
-    /// ROG Ally) is supported. A reboot is advised only after a partial
-    /// switch - see <see cref="ButtonXGM_Click"/>.
-    /// </summary>
-    private void RefreshXgMobile()
-    {
-        // egpu_connected: 1 = dock attached, 0 = standalone, missing = no XGM
-        // path present at all.
-        var connectedPath = SysfsHelper.ResolveAttrPath(
-            Platform.Linux.AsusAttributes.EgpuConnected);
-        string? connectedRaw = connectedPath != null
-            ? SysfsHelper.ReadAttribute(connectedPath)?.Trim()
-            : null;
-        _xgmConnectedSnapshot = connectedRaw;
-
-        bool connected = connectedRaw == "1";
-        buttonXGM.IsVisible = connected || Helpers.AppConfig.Is("show_xgm_dev");
-        if (!connected)
-        {
-            _xgmEnabledSnapshot = null;
-            // Make sure we don't leave the GPU mode buttons disabled if the
-            // dock was yanked while it was active - re-enable them so the
-            // user can switch back to a normal laptop GPU mode.
-            if (buttonEco != null)
-                buttonEco.IsEnabled = true;
-            if (buttonStandard != null)
-                buttonStandard.IsEnabled = true;
-            if (buttonUltimate != null)
-                buttonUltimate.IsEnabled = true;
-            if (buttonOptimized != null)
-                buttonOptimized.IsEnabled = true;
-            return;
-        }
-
-        // Reflect current egpu_enable state.
-        var enablePath = SysfsHelper.ResolveAttrPath(
-            Platform.Linux.AsusAttributes.EgpuEnable);
-        string? enabledRaw = enablePath != null
-            ? SysfsHelper.ReadAttribute(enablePath)?.Trim()
-            : null;
-        _xgmEnabledSnapshot = enabledRaw;
-        bool enabled = !string.IsNullOrEmpty(enabledRaw) && enabledRaw != "0";
-
-        labelXGM.Text = _xgmToggling
-            ? Labels.Get("xgm_locking")
-            : (enabled ? Labels.Get("xgm_button_disable") : Labels.Get("xgm_button_enable"));
-
-        var classes = "ghelper" + (enabled ? " ghelper-active" : "");
-        if (buttonXGM.Classes.ToString() != classes)
-        {
-            buttonXGM.Classes.Clear();
-            foreach (var c in classes.Split(' ', StringSplitOptions.RemoveEmptyEntries))
-                buttonXGM.Classes.Add(c);
-        }
-
-        bool blockedByEco = false;
-        if (App.GpuControl is Gpu.NVidia.LinuxNvidiaGpuControl
-            && !Helpers.AppConfig.IsAMDiGPU()
-            && App.Wmi?.GetGpuEco() == true)
-        {
-            blockedByEco = true;
-        }
-        buttonXGM.IsEnabled = !_xgmToggling && !blockedByEco;
-
-        bool gpuModeButtonsEnabled = !enabled && !_xgmToggling;
-        if (buttonEco != null)
-            buttonEco.IsEnabled = gpuModeButtonsEnabled;
-        if (buttonStandard != null)
-            buttonStandard.IsEnabled = gpuModeButtonsEnabled;
-        if (buttonUltimate != null)
-            buttonUltimate.IsEnabled = gpuModeButtonsEnabled;
-        if (buttonOptimized != null)
-            buttonOptimized.IsEnabled = gpuModeButtonsEnabled;
-
-        // Tooltip mirrors Windows g-helper:
-        //   active   -> "Click to disable"
-        //   eco-grey -> "Switch out of Eco mode first"
-        //   else     -> "Click to enable"
-        string tip = blockedByEco
-            ? Labels.Get("xgm_tooltip_eco")
-            : (enabled ? Labels.Get("xgm_tooltip_disable") : Labels.Get("xgm_tooltip_enable"));
-        ToolTip.SetTip(buttonXGM, tip);
-    }
 
     /// <summary>eBPF: warn once when the blocked dGPU does not reach D3cold.</summary>
     private void PollGpuBlockColdState()
@@ -2567,231 +1849,7 @@ public partial class MainWindow : Window
         });
     }
 
-    /// <summary>
-    /// Hot-plug detection: re-read <c>egpu_connected</c> and
-    /// <c>egpu_enable</c> on every refresh tick (every 2 s while the
-    /// MainWindow is visible) and call <see cref="RefreshXgMobile"/> only
-    /// when something changed. Keeps the button in sync when the user
-    /// docks / undocks the XG Mobile without restarting the app.
-    /// </summary>
-    private void PollXgmIfChanged()
-    {
-        // Skip the poll while a toggle is in flight - the click handler
-        // owns the UI state during the 15 s settle window.
-        if (_xgmToggling)
-            return;
 
-        try
-        {
-            var connectedPath = SysfsHelper.ResolveAttrPath(
-                Platform.Linux.AsusAttributes.EgpuConnected);
-            string? connected = connectedPath != null
-                ? SysfsHelper.ReadAttribute(connectedPath)?.Trim()
-                : null;
-
-            string? enabled = null;
-            if (connected == "1")
-            {
-                var enablePath = SysfsHelper.ResolveAttrPath(
-                    Platform.Linux.AsusAttributes.EgpuEnable);
-                if (enablePath != null)
-                    enabled = SysfsHelper.ReadAttribute(enablePath)?.Trim();
-            }
-
-            if (connected != _xgmConnectedSnapshot || enabled != _xgmEnabledSnapshot)
-            {
-                Helpers.Logger.WriteLine(
-                    $"XGMobile: poll detected change connected={_xgmConnectedSnapshot}->{connected} enabled={_xgmEnabledSnapshot}->{enabled}");
-                RefreshXgMobile();
-            }
-        }
-        catch (Exception ex)
-        {
-            Helpers.Logger.WriteLine($"PollXgmIfChanged: {ex.Message}");
-        }
-    }
-
-    private async void ButtonXGM_Click(object? sender, RoutedEventArgs e)
-    {
-        if (_xgmToggling)
-            return;
-
-        var enablePath = SysfsHelper.ResolveAttrPath(
-            Platform.Linux.AsusAttributes.EgpuEnable);
-        if (enablePath == null)
-        {
-            App.System?.ShowNotification(Labels.Get("xgm_label"),
-                Labels.Get("xgm_unavailable"), "dialog-warning");
-            return;
-        }
-
-        var raw = SysfsHelper.ReadAttribute(enablePath)?.Trim();
-        bool currentlyEnabled = !string.IsNullOrEmpty(raw) && raw != "0";
-        string targetValue = currentlyEnabled ? "0" : "1";
-
-        if (currentlyEnabled)
-        {
-            bool yes = await Dialogs.ConfirmDialog.ShowAsync(
-                this,
-                Labels.Get("xgm_disable_title"),
-                Labels.Get("xgm_disable_message"));
-            if (!yes)
-                return;
-
-            // On disable, also restore the dock fan to firmware-default to
-            // avoid the dock spinning a fan against a powered-down rail
-            // mid-transition. Mirrors Windows g-helper's pre-disable XGM.Reset.
-            try
-            { USB.XGM.Reset(); }
-            catch (Exception ex) { Helpers.Logger.WriteLine($"XGM.Reset (pre-disable): {ex.Message}"); }
-        }
-        else if (Gpu.DgpuPci.Find() != null && await Task.Run(() => Gpu.DgpuDriver.IsActive()))
-        {
-            // The internal dGPU driver unloads before the switch.
-            bool yes = await Dialogs.ConfirmDialog.ShowAsync(
-                this,
-                Labels.Get("xgm_label"),
-                Labels.Get("xgm_enable_message"));
-            if (!yes)
-                return;
-        }
-
-        _xgmToggling = true;
-        RefreshXgMobile();
-
-        bool enabling = targetValue == "1";
-        await Task.Run(async () =>
-        {
-            if (!Gpu.XgMobileGpu.Release())
-            {
-                Avalonia.Threading.Dispatcher.UIThread.Post(() =>
-                    App.System?.ShowNotification(Labels.Get("xgm_label"),
-                        Labels.Get("gpu_switch_failed"), "dialog-warning"));
-                return;
-            }
-
-            // One write: writing every backend would call the firmware twice.
-            // asus-armoury takes 2 for 0x101, the value of the RX 6850M dock.
-            bool fwAttr = enablePath.StartsWith(SysfsHelper.FirmwareAttributes, StringComparison.Ordinal);
-            bool special = enabling && Helpers.AppConfig.Is("xgm_special");
-            string pendingPath = Path.Combine(SysfsHelper.FirmwareAttributes, "pending_reboot");
-            bool pendingBefore = SysfsHelper.ReadAttribute(pendingPath)?.Trim() == "1";
-            bool written = SysfsHelper.WriteAttribute(enablePath, special && fwAttr ? "2" : targetValue);
-            // asus-armoury flags a partial switch (firmware result 2) with pending_reboot.
-            bool partial = !pendingBefore && SysfsHelper.ReadAttribute(pendingPath)?.Trim() == "1";
-
-            // Optional 6850M raw_wmi fallback: if the sysfs write failed,
-            // try the ACPI 0x101 magic value via raw debugfs.
-            if (special && !written)
-            {
-                try
-                {
-                    bool rawOk = Platform.Linux.AsusWmiDebugfs.WriteRaw(
-                        Platform.Linux.AsusWmiDebugfs.DEVID_EGPU, 0x101u);
-                    Helpers.Logger.WriteLine($"XGMobile: 6850M raw_wmi 0x101 fallback ok={rawOk}");
-                }
-                catch (Exception ex)
-                {
-                    Helpers.Logger.WriteLine($"XGMobile: raw_wmi 0x101 fallback failed: {ex.Message}");
-                }
-            }
-
-            Helpers.Logger.WriteLine(
-                $"XGMobile: egpu_enable {raw} -> {targetValue} (ok={written} fwAttr={fwAttr} partial={partial})");
-
-            // Sent even when the firmware call reports an error, as on Windows.
-            if (enabling)
-            {
-                try
-                { USB.XGM.Init(); }
-                catch (Exception ex) { Helpers.Logger.WriteLine($"XGMobile post-enable Init: {ex.Message}"); }
-            }
-
-            // Smart user message:
-            //   written          -> ACPI applies immediately, ~15 s settle
-            //   partial switch   -> firmware advises a reboot
-            //   nothing wrote    -> hard error, surface "unavailable"
-            string body;
-            string icon;
-            if (!written)
-            {
-                body = Labels.Get("xgm_unavailable");
-                icon = "dialog-warning";
-            }
-            else if (!partial)
-            {
-                body = Labels.Get("xgm_toggled_immediate");
-                icon = "preferences-system";
-            }
-            else
-            {
-                body = Labels.Get("xgm_toggled_reboot");
-                icon = "system-reboot";
-            }
-
-            Avalonia.Threading.Dispatcher.UIThread.Post(() =>
-            {
-                App.System?.ShowNotification(Labels.Get("xgm_label"), body, icon);
-            });
-
-            // 15 s settle - match Windows g-helper. After this we refresh
-            // the UI to reflect the new state regardless of which backend
-            // handled the write.
-            await Task.Delay(TimeSpan.FromSeconds(15));
-
-            if (!Gpu.XgMobileGpu.Attach())
-            {
-                Avalonia.Threading.Dispatcher.UIThread.Post(() =>
-                    App.System?.ShowNotification(Labels.Get("xgm_label"),
-                        Labels.Get("gpu_reenable_failed"), "dialog-warning"));
-            }
-            Gpu.XgMobileGpu.SyncSleepFix();
-
-            // Post-enable steps that must run after the dock GPU has had
-            // time to enumerate on PCIe (mirrors Windows g-helper
-            // GPUModeControl.cs:320-323):
-            //
-            //   1. Push the saved fan curve when auto_apply_fans is on -
-            //      otherwise the dock runs the firmware default until the
-            //      next mode switch even if the user has a custom curve.
-            //   2. Probe for the RX 6850M and persist xgm_special so the
-            //      next enable cycle uses the ACPI 0x101 path automatically.
-            if (enabling && written)
-            {
-                try
-                {
-                    if (Helpers.AppConfig.IsMode("auto_apply_fans") && USB.XGM.IsConnected())
-                    {
-                        byte[] curve = Helpers.AppConfig.GetFanConfig(3);
-                        if (curve.Length == 16)
-                        {
-                            // Apply the same 72% PWM clamp FansWindow uses.
-                            var clamped = new byte[16];
-                            Array.Copy(curve, clamped, 16);
-                            for (int i = 8; i < 16; i++)
-                            {
-                                if (clamped[i] > 72)
-                                    clamped[i] = 72;
-                            }
-                            USB.XGM.SetFan(clamped);
-                            Helpers.Logger.WriteLine("XGMobile post-enable: pushed saved fan curve");
-                        }
-                    }
-                }
-                catch (Exception ex)
-                {
-                    Helpers.Logger.WriteLine($"XGMobile post-enable SetFan: {ex.Message}");
-                }
-            }
-
-            try
-            { Gpu.AMD.LinuxAmdDgpuDetect.RefreshXgmSpecialFlag(); }
-            catch (Exception ex) { Helpers.Logger.WriteLine($"XGM RX6850M probe: {ex.Message}"); }
-        });
-
-        _xgmToggling = false;
-        Avalonia.Threading.Dispatcher.UIThread.Post(RefreshXgMobile);
-    }
 
     /// <summary>
     /// FN-Lock master toggle. Click flips between two states:
@@ -2861,26 +1919,11 @@ public partial class MainWindow : Window
             if (_versionClickCount >= 7)
             {
                 _versionClickCount = 0;
-                OpenArcade();
             }
         };
     }
 
-    private void ButtonArcade_Click(object? sender, RoutedEventArgs e) => OpenArcade();
 
-    private void OpenArcade()
-    {
-        if (_arcadeWindow == null || !_arcadeWindow.IsVisible)
-        {
-            _arcadeWindow = new ArcadeWindow();
-            WindowPositioner.CenterOfMainWindowOrPrimaryMonitor(_arcadeWindow);
-            _arcadeWindow.Show();
-        }
-        else
-        {
-            _arcadeWindow.Activate();
-        }
-    }
 
     // Updates + Quit
 
@@ -2915,10 +1958,6 @@ public partial class MainWindow : Window
         ("fans", buttonFans, ButtonFans_Click),
         ("extra", buttonExtra, ButtonExtra_Click),
         ("updates", buttonUpdates, ButtonUpdates_Click),
-        ("matrix", buttonMatrixSettings, ButtonMatrixSettings_Click),
-        ("speech", buttonAsr, ButtonAsr_Click),
-        ("audio", buttonAudio, ButtonAudio_Click),
-        ("handheld", buttonOpenHandheld, ButtonOpenHandheld_Click),
     ];
 
     /// <summary>The windows this laptop shows a button for, and "main".</summary>

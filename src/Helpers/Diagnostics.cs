@@ -38,11 +38,8 @@ public static class Diagnostics
         // Module Backend (asus-nb-wmi vs asus-armoury)
         AppendModuleBackend(sb);
 
-        // Lenovo platform state (only emitted on Lenovo hardware)
-        AppendLenovoState(sb);
 
         // CS35L56 soft volume (only emitted on laptops it applies to)
-        AppendSpeakers(sb);
 
         // Raw WMI (debugfs)
         AppendRawWmiProbe(sb);
@@ -56,11 +53,9 @@ public static class Diagnostics
         // GPU drivers (NVIDIA + AMD): version, modules, install method,
         // PCI bind state, runtime power state, initramfs presence
         AppendNvidia(sb);
-        AppendAmdGpu(sb);
 
         // AMD SMU tuning state (ryzenadj): family, supported params,
         // live/saved/stock limits
-        AppendRyzenSmu(sb);
 
         // Displays: connectors, compositor, current refresh
         AppendDisplays(sb);
@@ -75,11 +70,9 @@ public static class Diagnostics
         AppendInputDevices(sb);
 
         // ROG Ally controller state (only emitted on RC71L/RC72L)
-        AppendAllyState(sb);
 
         // XG Mobile dock state (only emitted when egpu_connected=1 or
         // a USB-HID dock is enumerated)
-        AppendXgmState(sb);
 
         AppendLedSysfs(sb);
 
@@ -274,122 +267,6 @@ public static class Diagnostics
         sb.AppendLine();
     }
 
-    private static void AppendLenovoState(StringBuilder sb)
-    {
-        if (!AppConfig.IsLenovoDevice())
-            return;
-
-        sb.AppendLine("--- Lenovo Platform ---");
-        sb.AppendLine($"  Vendor: {AppConfig.GetDmiVendor()}");
-        sb.AppendLine($"  BIOS prefix: {Platform.Linux.Lenovo.LenovoDetection.BiosPrefix()}");
-
-        var (driver, loaded) = Platform.Linux.Lenovo.LenovoDetection.PlatformDriver();
-        sb.AppendLine($"  Driver: {driver} ({(loaded ? "loaded" : "not loaded")})");
-        sb.AppendLine($"  ideapad device: {Platform.Linux.Lenovo.LenovoSysfs.IdeapadDevice() ?? "none"}");
-
-        string? profile = Platform.Linux.SysfsHelper.ReadAttribute(Platform.Linux.SysfsHelper.PlatformProfile);
-        string? choices = Platform.Linux.SysfsHelper.ReadAttribute(Platform.Linux.SysfsHelper.PlatformProfileChoices);
-        sb.AppendLine($"  platform_profile: {profile ?? "n/a"} (choices: {choices ?? "n/a"})");
-
-        foreach (var attr in new[] { "fan_mode", "conservation_mode", "fn_lock", "usb_charging", "camera_power" })
-        {
-            var path = Platform.Linux.Lenovo.LenovoSysfs.IdeapadAttr(attr);
-            sb.AppendLine($"  ideapad {attr}: {(path != null ? Platform.Linux.SysfsHelper.ReadAttribute(path) ?? "?" : "n/a")}");
-        }
-
-        var fwAttrs = Platform.Linux.Lenovo.LenovoSysfs.FirmwareAttributesDir();
-        sb.AppendLine($"  lenovo-wmi-other attributes: {fwAttrs ?? "none"}");
-        if (fwAttrs != null)
-        {
-            foreach (var name in new[] { "ppt_pl1_spl", "ppt_pl2_sppt", "ppt_pl3_fppt" })
-            {
-                var path = Platform.Linux.Lenovo.LenovoSysfs.FirmwareAttrCurrentValue(name);
-                sb.AppendLine($"    {name}: {(path != null ? Platform.Linux.SysfsHelper.ReadAttribute(path) ?? "?" : "n/a")}");
-            }
-        }
-
-        sb.AppendLine($"  fan hwmon: {Platform.Linux.Lenovo.LenovoSysfs.FanHwmon() ?? "none"}");
-        sb.AppendLine($"  kbd backlight LED: {Platform.Linux.Lenovo.LenovoSysfs.KbdBacklightLed() ?? "none"}");
-
-        var chargeTypes = Platform.Linux.Lenovo.LenovoSysfs.BatteryChargeTypes();
-        sb.AppendLine($"  battery charge_types: {(chargeTypes != null ? Platform.Linux.SysfsHelper.ReadAttribute(chargeTypes) ?? "?" : "n/a")}");
-
-        // Generation capability note (BIOS-prefix table from LenovoLegionLinux research)
-        var note = Platform.Linux.Lenovo.LenovoDetection.BiosCapabilityNote();
-        if (note != null)
-            sb.AppendLine($"  generation: {note}");
-
-        // fan_mode friendly names (model-dependent EC presets)
-        var fanModePath = Platform.Linux.Lenovo.LenovoSysfs.IdeapadAttr("fan_mode");
-        if (fanModePath != null)
-        {
-            int fm = Platform.Linux.SysfsHelper.ReadInt(fanModePath, -1);
-            string fmName = fm switch
-            {
-                0 => "Super Silent",
-                1 => "Standard",
-                2 => "Dual / Dust Cleaning",
-                4 => "Efficient Thermal Dissipation",
-                133 => "Super Silent (133 readback quirk)",
-                _ => "unknown",
-            };
-            sb.AppendLine($"  fan_mode decoded: {fm} = {fmName}");
-        }
-
-        // Manual fan target (kernel 7.0+)
-        var targetHwmon = Platform.Linux.Lenovo.LenovoSysfs.FanTargetHwmon();
-        sb.AppendLine($"  fan target hwmon: {targetHwmon ?? "none (kernel < 7.0 or unsupported)"}");
-        if (targetHwmon != null)
-        {
-            for (int fan = 1; fan <= 4; fan++)
-            {
-                var range = Platform.Linux.Lenovo.LenovoSysfs.FanTargetRange(fan);
-                if (range == null)
-                    continue;
-                int target = Platform.Linux.Lenovo.LenovoFeatures.GetFanTarget(fan);
-                sb.AppendLine($"    fan{fan}: target={(target <= 0 ? "auto" : target.ToString())} range={range.Value.Min}-{range.Value.Max} step={range.Value.Div}");
-            }
-        }
-
-        // Lenovo LEDs (fnlock; micmute/mute from lenovo-wmi-hotkey-utilities 6.14+)
-        var leds = new List<string>();
-        foreach (var led in new[] { "platform::fnlock", "platform::micmute", "platform::mute", "platform::ylogo", "platform::ioport" })
-            if (Platform.Linux.Lenovo.LenovoSysfs.Led(led) != null)
-                leds.Add(led);
-        sb.AppendLine($"  LEDs: {(leds.Count > 0 ? string.Join(", ", leds) : "none")}");
-
-        // Flip to Start UEFI variable
-        var flip = Platform.Linux.Lenovo.LenovoFeatures.GetFlipToStart();
-        sb.AppendLine($"  flip-to-start (FBSWIF): {(flip == null ? "n/a" : flip.Value ? "on" : "off")}");
-
-        // RGB keyboard
-        sb.AppendLine($"  RGB keyboard: {USB.LenovoRgb.Kind}");
-
-        // ideapad debugfs feature dump (root-only; readable when perms allow)
-        foreach (var (label, path) in new[]
-        {
-            ("debugfs cfg", Platform.Linux.Lenovo.LenovoSysfs.IdeapadDebugfsCfg),
-            ("debugfs status", Platform.Linux.Lenovo.LenovoSysfs.IdeapadDebugfsStatus),
-        })
-        {
-            try
-            {
-                if (File.Exists(path))
-                {
-                    string content = File.ReadAllText(path).TrimEnd();
-                    sb.AppendLine($"  {label}:");
-                    foreach (var line in content.Split('\n'))
-                        sb.AppendLine($"    {line}");
-                }
-            }
-            catch
-            {
-                sb.AppendLine($"  {label}: not readable (debugfs is root-only)");
-            }
-        }
-
-        sb.AppendLine();
-    }
 
     private static void AppendRawWmiProbe(StringBuilder sb)
     {
@@ -966,61 +843,6 @@ public static class Diagnostics
     // AMD GPU diagnostics. Useful on AMD APUs (iGPU only) as well as
     // hybrid AMD + AMD dGPU laptops. The amdgpu kernel driver carries
     // version through DRM IOCTL but we read what's cheaply available.
-    private static void AppendAmdGpu(StringBuilder sb)
-    {
-        sb.AppendLine("--- AMD GPU ---");
-
-        bool amdgpuLoaded = Directory.Exists("/sys/module/amdgpu");
-        if (!amdgpuLoaded)
-        {
-            sb.AppendLine("  Kernel driver: not loaded");
-            sb.AppendLine();
-            return;
-        }
-
-        // Module file path tells us where amdgpu came from.
-        var modulePath = Platform.Linux.SysfsHelper.RunCommand("modinfo", "-F filename amdgpu");
-        if (!string.IsNullOrWhiteSpace(modulePath))
-            sb.AppendLine($"  Module path: {modulePath.Trim()}");
-
-        // amdgpu version string (kernel module). Most kernels expose this
-        // as a srcversion or via /sys/module/amdgpu/version (not always
-        // present), so do a best-effort read.
-        var amdVersion = Platform.Linux.SysfsHelper.ReadAttribute("/sys/module/amdgpu/version")
-                       ?? Platform.Linux.SysfsHelper.ReadAttribute("/sys/module/amdgpu/srcversion");
-        if (!string.IsNullOrEmpty(amdVersion))
-            sb.AppendLine($"  Module version: {amdVersion}");
-
-        // Enumerate all AMD GPU PCI devices (iGPU + dGPU on hybrid AMD
-        // laptops). Mainly to surface power state on each card.
-        var amdBdfs = FindAllPciGpuBdfs(vendorId: "0x1002");
-        if (amdBdfs.Count == 0)
-        {
-            sb.AppendLine("  PCI devices: (none with vendor 0x1002 + display class)");
-        }
-        else
-        {
-            for (int i = 0; i < amdBdfs.Count; i++)
-            {
-                var label = amdBdfs.Count == 1 ? "  GPU" : $"  GPU[{i}]";
-                AppendPciDeviceState(sb, amdBdfs[i], label);
-            }
-        }
-
-        // rocm-smi is the AMD analogue of nvidia-smi but rarely installed.
-        // Try it anyway; silent failure if not present.
-        var rocm = Platform.Linux.SysfsHelper.RunCommandWithTimeout(
-            "rocm-smi", "--showproductname --csv", 3000);
-        if (!string.IsNullOrWhiteSpace(rocm))
-        {
-            var firstNonEmpty = rocm.Split('\n').FirstOrDefault(l =>
-                !string.IsNullOrWhiteSpace(l) && !l.StartsWith("===") && !l.StartsWith("device,"));
-            if (!string.IsNullOrWhiteSpace(firstNonEmpty))
-                sb.AppendLine($"  rocm-smi: {firstNonEmpty.Trim()}");
-        }
-
-        sb.AppendLine();
-    }
 
     // Walks /sys/bus/pci/devices/* and returns the BDF of the first device
     // matching the requested vendor ID with PCI class 0x0300 (VGA display
@@ -1068,19 +890,6 @@ public static class Diagnostics
         return result;
     }
 
-    private static void AppendRyzenSmu(StringBuilder sb)
-    {
-        sb.AppendLine("--- AMD SMU (ryzenadj) ---");
-        try
-        {
-            sb.Append(Platform.Linux.RyzenPower.Shared.DebugDump());
-        }
-        catch (Exception ex)
-        {
-            sb.AppendLine($"  (state unavailable: {ex.Message})");
-        }
-        sb.AppendLine();
-    }
 
     // Appends a multi-line block describing a PCI device's bind state and
     // runtime power state. Used by both AppendNvidia and AppendAmdGpu so
@@ -1310,113 +1119,7 @@ public static class Diagnostics
         sb.AppendLine();
     }
 
-    /// <summary>
-    /// ROG Ally controller diagnostic block. Only emitted when AppConfig.IsAlly()
-    /// returns true (i.e. board name contains "RC7"). Lists saved controller
-    /// state, binding count, and the LinuxAmdGpuMetrics snapshot used by the
-    /// auto-mode timer.
-    /// </summary>
-    private static void AppendAllyState(StringBuilder sb)
-    {
-        if (!AppConfig.IsAlly())
-            return;
 
-        sb.AppendLine("--- ROG Ally Controller ---");
-
-        // Saved mode (controller_mode, default Auto=0).
-        int rawMode = AppConfig.Get("controller_mode", 0);
-        sb.AppendLine($"  controller_mode    : {rawMode} ({(Ally.ControllerMode)rawMode})");
-        sb.AppendLine($"  controller_disabled: {AppConfig.Is("controller_disabled")}");
-        sb.AppendLine($"  ally_show_tray     : {AppConfig.Is("ally_show_tray")}");
-
-        // Persisted bindings - count non-empty `bind_*` keys (rough proxy for
-        // "user has customized something" without dumping the whole catalog).
-        int bindingCount = 0;
-        foreach (var key in new[]
-        {
-            "m1","m2","a","b","x","y",
-            "du","dd","dl","dr",
-            "lt","rt","lb","rb",
-            "ll","rs","vb","mb",
-        })
-        {
-            if (!string.IsNullOrEmpty(AppConfig.GetString("bind_" + key, "")))
-                bindingCount++;
-            if (!string.IsNullOrEmpty(AppConfig.GetString("bind2_" + key, "")))
-                bindingCount++;
-        }
-        sb.AppendLine($"  custom bindings    : {bindingCount}");
-
-        // iGPU metrics snapshot - what the auto-mode timer sees.
-        int? busy = Gpu.AMD.LinuxAmdGpuMetrics.GetIgpuBusyPercent();
-        float? power = Gpu.AMD.LinuxAmdGpuMetrics.GetIgpuPowerWatts();
-        int? temp = Gpu.AMD.LinuxAmdGpuMetrics.GetIgpuTempCelsius();
-        sb.AppendLine($"  iGPU available     : {Gpu.AMD.LinuxAmdGpuMetrics.IsAvailable}");
-        sb.AppendLine($"  iGPU busy %        : {(busy.HasValue ? busy.ToString() : "(n/a)")}");
-        sb.AppendLine($"  iGPU power W       : {(power.HasValue ? power.Value.ToString("0.0") : "(n/a)")}");
-        sb.AppendLine($"  iGPU temp °C       : {(temp.HasValue ? temp.ToString() : "(n/a)")}");
-
-        sb.AppendLine();
-    }
-
-    private static void AppendXgmState(StringBuilder sb)
-    {
-        // Skip the entire block when there's no sign of an XG Mobile dock
-        // (no laptop receptacle reporting connected, no USB-HID dock).
-        var connectedPath = Platform.Linux.SysfsHelper.ResolveAttrPath(
-            Platform.Linux.AsusAttributes.EgpuConnected);
-        string? connectedRaw = connectedPath != null
-            ? Platform.Linux.SysfsHelper.ReadAttribute(connectedPath)?.Trim()
-            : null;
-        bool hidPresent = false;
-        string? hidPath = null;
-        try
-        {
-            hidPresent = USB.XGM.IsConnected();
-            hidPath = USB.XGM.GetDevicePath();
-        }
-        catch { }
-
-        if (connectedRaw != "1" && !hidPresent)
-            return;
-
-        sb.AppendLine("--- XG Mobile Dock ---");
-
-        // Sysfs side (laptop receptacle)
-        sb.AppendLine($"  egpu_connected     : {connectedRaw ?? "(n/a)"} (path={connectedPath ?? "(none)"})");
-
-        var enablePath = Platform.Linux.SysfsHelper.ResolveAttrPath(
-            Platform.Linux.AsusAttributes.EgpuEnable);
-        string? enabledRaw = enablePath != null
-            ? Platform.Linux.SysfsHelper.ReadAttribute(enablePath)?.Trim()
-            : null;
-        sb.AppendLine($"  egpu_enable        : {enabledRaw ?? "(n/a)"} (path={enablePath ?? "(none)"})");
-
-        // HID side (dock USB)
-        sb.AppendLine($"  HID dock present   : {hidPresent}");
-        if (hidPresent)
-            sb.AppendLine($"  HID dock path      : {hidPath}");
-
-        // Persisted dock prefs
-        sb.AppendLine($"  xmg_light          : {AppConfig.Get("xmg_light", 1)}");
-        sb.AppendLine($"  xmg_brightness     : {AppConfig.Get("xmg_brightness", 3)}");
-        sb.AppendLine($"  xgm_special (6850M): {AppConfig.Is("xgm_special")}");
-
-        // Per-mode dock fan curves (silent / balanced / turbo). Read the
-        // raw config strings directly so we don't have to mutate the
-        // current performance_mode just to query each variant.
-        for (int mode = 0; mode <= 2; mode++)
-        {
-            string label = mode switch { 1 => "turbo", 2 => "silent", _ => "balanced" };
-            string key = $"fan_xgm_{mode}";
-            string? raw = AppConfig.GetString(key);
-            sb.AppendLine(string.IsNullOrEmpty(raw)
-                ? $"  fan_xgm[{label}]      : (default)"
-                : $"  fan_xgm[{label}]      : {raw}");
-        }
-
-        sb.AppendLine();
-    }
 
     private static void AppendInputDevices(StringBuilder sb)
     {
@@ -1913,11 +1616,6 @@ public static class Diagnostics
                 sb.AppendLine($"  Temp: {milliC / 1000} °C ({Path.GetFileName(cpuTempHwmon)}/temp1)");
         }
 
-        var uv = App.IntelUv;
-        if (uv?.IsAvailable == true)
-            sb.AppendLine(uv.LockBits.Length == 0 ? "  Undervolt: lock bits not readable"
-                : $"  Undervolt: {(uv.IsLocked ? "locked by BIOS" : "not locked")} ({uv.LockBits})");
-
         sb.AppendLine();
     }
 
@@ -2010,21 +1708,6 @@ public static class Diagnostics
             sb.AppendLine($"    {kind} -> mode {r.Mode}");
         }
 
-        sb.AppendLine();
-    }
-
-    private static void AppendSpeakers(StringBuilder sb)
-    {
-        var card = Platform.Linux.Cs35l56SoftVolume.Detect();
-        if (card == null)
-            return;
-        sb.AppendLine("--- Speakers (CS35L56) ---");
-        sb.AppendLine($"  card: {card.Index} ({card.BusPath}, ssid {card.SubsystemId})");
-        sb.AppendLine($"  woofers on volume control: {(card.WooferFollowsVolume is bool w ? YesNo(w) : "unknown")}");
-        sb.AppendLine($"  amp firmware: {(Platform.Linux.Cs35l56SoftVolume.HasAmpFirmware(card) ? "found" : "missing")}");
-        sb.AppendLine($"  amixer: {(Platform.Linux.Cs35l56SoftVolume.HasAmixer() ? "found" : "missing")}");
-        sb.AppendLine($"  {Platform.Linux.Cs35l56SoftVolume.ConfigKey}: {YesNo(AppConfig.Is(Platform.Linux.Cs35l56SoftVolume.ConfigKey))}");
-        sb.AppendLine($"  WirePlumber rule: {Platform.Linux.Cs35l56SoftVolume.RuleFile() ?? "none"}");
         sb.AppendLine();
     }
 

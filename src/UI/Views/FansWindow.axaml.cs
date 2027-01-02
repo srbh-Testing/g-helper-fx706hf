@@ -18,7 +18,6 @@ public partial class FansWindow : Window
     private readonly DispatcherTimer _sensorTimer;
     private System.Timers.Timer? _plDebounce;
     private bool _updatingPLSliders;
-    private bool _updatingUV;
     private bool _updatingAdvanced;
     private bool _updatingGpu;
     private bool _suppressModeCombo;
@@ -35,7 +34,6 @@ public partial class FansWindow : Window
         chartCPU.CurveChanged += (_, curve) => OnCurveChanged(0, curve);
         chartGPU.CurveChanged += (_, curve) => OnCurveChanged(1, curve);
         chartMid.CurveChanged += (_, curve) => OnCurveChanged(2, curve);
-        chartXGM.CurveChanged += (_, curve) => OnCurveChanged(3, curve);
 
         _sensorTimer = new DispatcherTimer
         {
@@ -58,8 +56,6 @@ public partial class FansWindow : Window
             InitModeCombo();
             LoadFanCurves();
             LoadPowerLimits();
-            LoadRyzenPower();
-            LoadUV();
             LoadAdvanced();
             LoadGpuTuning();
             RefreshBoostButton();
@@ -125,93 +121,10 @@ public partial class FansWindow : Window
         MinHeight = 0;
         Height = 480;
 
-        InitLenovoFanTargets();
     }
 
     //  Lenovo manual fan target RPM (lenovo_wmi_other hwmon, kernel 7.0+) 
 
-    private readonly List<(int Fan, Slider Slider, TextBlock Value)> _lenovoFanSliders = new();
-
-    private void InitLenovoFanTargets()
-    {
-        if (!Platform.Linux.Lenovo.LenovoDetection.HasFanTarget())
-            return;
-
-        string[] names = { "CPU Fan", "GPU Fan", "Fan 3", "Fan 4" };
-        bool anyFan = false;
-
-        for (int fan = 1; fan <= 4; fan++)
-        {
-            if (Platform.Linux.Lenovo.LenovoSysfs.FanTargetPath(fan) == null)
-                continue;
-            var range = Platform.Linux.Lenovo.LenovoSysfs.FanTargetRange(fan);
-            if (range == null)
-                continue;
-
-            var (min, max, div) = range.Value;
-            // One slider step below min = "Auto" (writes 0).
-            double sliderMin = Math.Max(0, min - div);
-
-            var grid = new Grid
-            {
-                ColumnDefinitions = new ColumnDefinitions("110,*,90"),
-                Margin = new Avalonia.Thickness(0, 2),
-            };
-            var label = new TextBlock
-            {
-                Text = names[fan - 1],
-                VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center,
-            };
-            label.Classes.Add("label-dim");
-            Grid.SetColumn(label, 0);
-
-            var slider = new Slider
-            {
-                Name = "sliderLenovoFanTarget",
-                Minimum = sliderMin,
-                Maximum = max,
-                TickFrequency = div,
-                IsSnapToTickEnabled = true,
-            };
-            Grid.SetColumn(slider, 1);
-
-            var value = new TextBlock
-            {
-                HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center,
-                VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center,
-            };
-            value.Classes.Add("value");
-            Grid.SetColumn(value, 2);
-
-            int target = Platform.Linux.Lenovo.LenovoFeatures.GetFanTarget(fan);
-            slider.Value = target <= 0 ? sliderMin : Math.Clamp(target, min, max);
-            value.Text = target <= 0 ? "Auto" : $"{target} RPM";
-
-            int fanNum = fan; // capture
-            double lastApplied = slider.Value;
-            slider.ValueChanged += (_, args) =>
-            {
-                if (Math.Abs(args.NewValue - lastApplied) < div / 2.0)
-                    return;
-                lastApplied = args.NewValue;
-                bool auto = args.NewValue < min;
-                int rpm = auto ? 0 : (int)args.NewValue;
-                value.Text = auto ? "Auto" : $"{rpm} RPM";
-                Task.Run(() => Platform.Linux.Lenovo.LenovoFeatures.SetFanTarget(fanNum, rpm));
-            };
-
-            grid.Children.Add(label);
-            grid.Children.Add(slider);
-            grid.Children.Add(value);
-            stackLenovoFanTarget.Children.Add(grid);
-            _lenovoFanSliders.Add((fan, slider, value));
-            anyFan = true;
-        }
-
-        panelLenovoFanTarget.IsVisible = anyFan;
-        if (anyFan)
-            Helpers.Logger.WriteLine("FansWindow: Lenovo manual fan-target sliders enabled");
-    }
 
     private void RefreshGpuTabVisibility()
     {
@@ -309,8 +222,6 @@ public partial class FansWindow : Window
                 InitModeCombo();
                 LoadFanCurves();
                 LoadPowerLimits();
-                LoadRyzenPower();
-                LoadUV();
                 LoadAdvanced();
                 LoadGpuTuning();
                 RefreshBoostButton();
@@ -538,10 +449,7 @@ public partial class FansWindow : Window
             var caps = pre?.caps ?? new Gpu.NVidia.LinuxNvidiaGpuControl.GpuCapabilities(false, false, false, false);
             // Firmware TGP (ASUS dynamic boost or Lenovo cTGP/PPAB) arbitrates GPU
             // power, so nvidia-smi -pl is overridden - hide the (ineffective) row.
-            bool dynamicBoost = wmi != null && (
-                wmi.IsFeatureSupported(Platform.Linux.AsusAttributes.NvDynamicBoost)
-                || wmi.IsFeatureSupported(Platform.Linux.LenovoAttributes.GpuNvPpab)
-                || wmi.IsFeatureSupported(Platform.Linux.LenovoAttributes.GpuNvCtgp));
+            bool dynamicBoost = wmi != null && wmi.IsFeatureSupported(Platform.Linux.AsusAttributes.NvDynamicBoost);
 
             var maxClocks = pre?.maxClocks;
             if (maxClocks != null)
@@ -633,26 +541,8 @@ public partial class FansWindow : Window
     private System.Timers.Timer? _advDebounce;
     private bool _buildingTunables;
 
-    private static readonly (Platform.Linux.AttrDef Attr, string Label, string Unit, string Name)[] _cpuExtraDefs =
-    {
-        (Platform.Linux.LenovoAttributes.PptApuSpl, "APU SPL", "W", "sliderPptApuSpl"),
-        (Platform.Linux.LenovoAttributes.PptPl4Ipl, "Peak (PL4)", "W", "sliderPptPl4"),
-        (Platform.Linux.LenovoAttributes.PptTau, "Tau", "s", "sliderPptTau"),
-        (Platform.Linux.LenovoAttributes.PptCpuCl, "CPU Cross-Load", "W", "sliderPptCpuCl"),
-        (Platform.Linux.LenovoAttributes.CpuTemp, "CPU Temp", "C", "sliderLenovoCpuTemp"),
-        (Platform.Linux.LenovoAttributes.PptPl1SplCl, "PL1 (CL)", "W", "sliderPptPl1Cl"),
-        (Platform.Linux.LenovoAttributes.PptPl2SpptCl, "PL2 (CL)", "W", "sliderPptPl2Cl"),
-        (Platform.Linux.LenovoAttributes.PptPl3FpptCl, "FPPT (CL)", "W", "sliderPptFpptCl"),
-        (Platform.Linux.LenovoAttributes.PptPl4IplCl, "PL4 (CL)", "W", "sliderPptPl4Cl"),
-    };
-
-    private static readonly (Platform.Linux.AttrDef Attr, string Label, string Unit, string Name)[] _gpuExtraDefs =
-    {
-        (Platform.Linux.LenovoAttributes.DgpuBoostClk, "Boost Clock", " MHz", "sliderDgpuBoostClock"),
-        (Platform.Linux.LenovoAttributes.GpuNvCpuBoost, "CPU Boost", "W", "sliderNvCpuBoost"),
-        (Platform.Linux.LenovoAttributes.GpuNvAcOffset, "AC Offset", "W", "sliderNvAcOffset"),
-        (Platform.Linux.LenovoAttributes.GpuNvBpl, "Battery Limit", "W", "sliderNvBatteryLimit"),
-    };
+    private static readonly (Platform.Linux.AttrDef Attr, string Label, string Unit, string Name)[] _cpuExtraDefs = [];
+    private static readonly (Platform.Linux.AttrDef Attr, string Label, string Unit, string Name)[] _gpuExtraDefs = [];
 
     /// <summary>Build gated slider rows for a set of firmware-attribute tunables.</summary>
     private void BuildTunableRows(StackPanel panel,
@@ -781,8 +671,7 @@ public partial class FansWindow : Window
     private void LoadNvTgpRow(Platform.IHardwareControl? wmi)
     {
         // ASUS nv_tgp or Lenovo gpu_nv_ctgp (configurable TGP).
-        _attrNvTgp = PickAttr(wmi, Platform.Linux.AsusAttributes.NvTgp,
-            Platform.Linux.LenovoAttributes.GpuNvCtgp);
+        _attrNvTgp = PickAttr(wmi, Platform.Linux.AsusAttributes.NvTgp);
         if (_attrNvTgp == null)
         {
             rowNvTgp.IsVisible = false;
@@ -805,8 +694,7 @@ public partial class FansWindow : Window
     private void LoadGpuBoostRow(Platform.IHardwareControl? wmi)
     {
         // ASUS nv_dynamic_boost or Lenovo gpu_nv_ppab (PPAB / dynamic boost).
-        _attrGpuBoost = PickAttr(wmi, Platform.Linux.AsusAttributes.NvDynamicBoost,
-            Platform.Linux.LenovoAttributes.GpuNvPpab);
+        _attrGpuBoost = PickAttr(wmi, Platform.Linux.AsusAttributes.NvDynamicBoost);
         if (_attrGpuBoost == null)
         {
             rowGpuBoost.IsVisible = false;
@@ -829,8 +717,7 @@ public partial class FansWindow : Window
     private void LoadGpuTempRow(Platform.IHardwareControl? wmi)
     {
         // ASUS nv_temp_target or Lenovo gpu_temp (GPU temperature target).
-        _attrGpuTemp = PickAttr(wmi, Platform.Linux.AsusAttributes.NvTempTarget,
-            Platform.Linux.LenovoAttributes.GpuTemp);
+        _attrGpuTemp = PickAttr(wmi, Platform.Linux.AsusAttributes.NvTempTarget);
         if (_attrGpuTemp == null)
         {
             rowGpuTemp.IsVisible = false;
@@ -925,12 +812,10 @@ public partial class FansWindow : Window
         chartCPU.FanLabel = Labels.Get("cpu_fan");
         chartGPU.FanLabel = Labels.Get("gpu_fan");
         chartMid.FanLabel = Labels.Get("mid_fan");
-        chartXGM.FanLabel = Labels.Get("xgm_fan");
         string dragHint = Labels.Get("fan_drag_all");
         Avalonia.Controls.ToolTip.SetTip(chartCPU, dragHint);
         Avalonia.Controls.ToolTip.SetTip(chartGPU, dragHint);
         Avalonia.Controls.ToolTip.SetTip(chartMid, dragHint);
-        Avalonia.Controls.ToolTip.SetTip(chartXGM, dragHint);
     }
 
     private void InitModeCombo()
@@ -1033,50 +918,11 @@ public partial class FansWindow : Window
             Helpers.AppConfig.Set("mid_fan", 0);
         }
 
-        bool xgmConnected = false;
-        try
-        { xgmConnected = USB.XGM.IsConnected(); }
-        catch (Exception ex) { Helpers.Logger.WriteLine($"FansWindow.LoadFanCurves: XGM probe: {ex.Message}"); }
-
-        if (xgmConnected)
-        {
-            byte[]? xgmCurve = Helpers.AppConfig.GetFanConfig(3);
-            if (!IsValidCurve(xgmCurve))
-                xgmCurve = Helpers.AppConfig.GetDefaultCurve(3);
-            chartXGM.CurveData = xgmCurve;
-            chartXGM.IsVisible = true;
-        }
-        else
-        {
-            chartXGM.IsVisible = false;
-        }
-
         checkApplyFans.IsChecked = Helpers.AppConfig.IsMode("auto_apply_fans");
 
         UpdateDisabledState();
     }
 
-    /// <summary>
-    /// Clamp the PWM half of an XGM 16-byte curve to <see cref="XgmFanMaxPercent"/>
-    /// before sending. The chart UI lets the user drag points up to 100% for
-    /// consistency with the other charts; the dock firmware caps at 72% so we
-    /// flatten anything above that on Apply.
-    /// </summary>
-    private const byte XgmFanMaxPercent = 72;
-
-    private static byte[] ClampXgmCurve(byte[] curve)
-    {
-        if (curve == null || curve.Length != 16)
-            return curve!;
-        var clamped = new byte[16];
-        Array.Copy(curve, clamped, 16);
-        for (int i = 8; i < 16; i++)
-        {
-            if (clamped[i] > XgmFanMaxPercent)
-                clamped[i] = XgmFanMaxPercent;
-        }
-        return clamped;
-    }
 
     private void OnCurveChanged(int fanIndex, byte[] curve)
     {
@@ -1086,16 +932,7 @@ public partial class FansWindow : Window
         // Auto-apply if enabled.
         if (checkApplyFans.IsChecked == true)
         {
-            if (fanIndex == 3)
-            {
-                try
-                { USB.XGM.SetFan(ClampXgmCurve(curve)); }
-                catch (Exception ex) { Helpers.Logger.WriteLine($"XGM.SetFan: {ex.Message}"); }
-            }
-            else
-            {
-                Fan.FanCurves.Apply(fanIndex, curve);
-            }
+            Fan.FanCurves.Apply(fanIndex, curve);
         }
     }
 
@@ -1120,21 +957,6 @@ public partial class FansWindow : Window
         {
             Fan.FanCurves.Apply(2, chartMid.CurveData);
             Helpers.AppConfig.SetFanConfig(2, chartMid.CurveData);
-        }
-
-        if (chartXGM.IsVisible && chartXGM.CurveData is { Length: 16 })
-        {
-            var clamped = ClampXgmCurve(chartXGM.CurveData);
-            try
-            {
-                USB.XGM.SetFan(clamped);
-                Helpers.Logger.WriteLine($"XGM fan curve applied: {BitConverter.ToString(clamped)}");
-            }
-            catch (Exception ex)
-            {
-                Helpers.Logger.WriteLine($"XGM.SetFan: {ex.Message}");
-            }
-            Helpers.AppConfig.SetFanConfig(3, chartXGM.CurveData);
         }
 
         // starts the EC follower again after Disable
@@ -1172,17 +994,6 @@ public partial class FansWindow : Window
         {
             chartMid.CurveData = midCurve;
             Helpers.AppConfig.SetFanConfig(2, midCurve!);
-        }
-
-        if (chartXGM.IsVisible)
-        {
-            try
-            { USB.XGM.Reset(); }
-            catch (Exception ex) { Helpers.Logger.WriteLine($"XGM.Reset: {ex.Message}"); }
-
-            byte[] xgmCurve = Helpers.AppConfig.GetDefaultCurve(3);
-            chartXGM.CurveData = xgmCurve;
-            Helpers.AppConfig.SetFanConfig(3, xgmCurve);
         }
 
         // Phase 3: Re-apply ALL curves as active custom curves (pwm_enable=1).
@@ -1766,229 +1577,7 @@ public partial class FansWindow : Window
         return false;
     }
 
-    // AMD Ryzen SMU power/temp/clock sliders
 
-    private record RyzenSliderDef(string Param, Slider Slider, TextBlock Label, Grid Row, string Unit)
-    {
-        // On: Apply writes the limit, and the app writes it again at start.
-        public CheckBox Check { get; } = new CheckBox { Name = "checkRyzenLimit" };
-        // The value the CPU has now, shown while the row is off.
-        public string Live { get; set; } = "-";
-    }
-
-    private RyzenSliderDef[]? _ryzenSliders;
-
-    private RyzenSliderDef[] BuildRyzenSliderMap() =>
-    [
-        new("stapm-limit", sliderRyzenStapm, labelRyzenStapm, rowRyzenStapm, "W"),
-        new("fast-limit", sliderRyzenFast, labelRyzenFast, rowRyzenFast, "W"),
-        new("slow-limit", sliderRyzenSlow, labelRyzenSlow, rowRyzenSlow, "W"),
-        new("apu-slow-limit", sliderRyzenApuSlow, labelRyzenApuSlow, rowRyzenApuSlow, "W"),
-        new("stapm-time", sliderRyzenStapmTime, labelRyzenStapmTime, rowRyzenStapmTime, "s"),
-        new("slow-time", sliderRyzenSlowTime, labelRyzenSlowTime, rowRyzenSlowTime, "s"),
-        new("tctl-temp", sliderRyzenTctl, labelRyzenTctl, rowRyzenTctl, "\u00b0C"),
-        new("apu-skin-temp", sliderRyzenApuSkin, labelRyzenApuSkin, rowRyzenApuSkin, "\u00b0C"),
-        new("dgpu-skin-temp", sliderRyzenDgpuSkin, labelRyzenDgpuSkin, rowRyzenDgpuSkin, "\u00b0C"),
-        new("vrm-current", sliderRyzenVrm, labelRyzenVrm, rowRyzenVrm, "A"),
-        new("vrmsoc-current", sliderRyzenVrmSoc, labelRyzenVrmSoc, rowRyzenVrmSoc, "A"),
-        new("vrmmax-current", sliderRyzenVrmMax, labelRyzenVrmMax, rowRyzenVrmMax, "A"),
-        new("vrmsocmax-current", sliderRyzenVrmSocMax, labelRyzenVrmSocMax, rowRyzenVrmSocMax, "A"),
-        new("max-gfxclk", sliderRyzenMaxGfx, labelRyzenMaxGfx, rowRyzenMaxGfx, "MHz"),
-        new("min-gfxclk", sliderRyzenMinGfx, labelRyzenMinGfx, rowRyzenMinGfx, "MHz"),
-    ];
-
-    private void LoadRyzenPower()
-    {
-        if (Platform.Linux.RyzenPower.Shared.Probe() == null)
-        {
-            panelRyzenPower.IsVisible = false;
-            return;
-        }
-
-        if (_ryzenSliders == null)
-        {
-            _ryzenSliders = BuildRyzenSliderMap();
-            foreach (var s in _ryzenSliders)
-            {
-                // The row title becomes the text of the on/off box.
-                var title = s.Row.Children[0];
-                s.Row.Children[0] = s.Check;
-                s.Check.Content = title;
-                s.Check.IsCheckedChanged += (_, _) => UpdateRyzenRow(s);
-            }
-        }
-        var info = Platform.Linux.RyzenPower.Shared.ReadInfo();
-        bool anyVisible = false;
-
-        foreach (var s in _ryzenSliders)
-        {
-            bool supported = Platform.Linux.RyzenPower.Shared.IsOffered(s.Param);
-            s.Row.IsVisible = supported;
-            if (!supported)
-                continue;
-            anyVisible = true;
-
-            // Seed priority (Ryzen Controller model): user's saved value,
-            // else the live -i table limit, else the upstream default.
-            float display;
-            int? saved = Platform.Linux.RyzenPower.SavedValue(s.Param);
-            if (saved != null)
-                display = saved.Value;
-            else if (info != null && info.TryGetValue(s.Param, out float limit))
-                display = limit;
-            else if (Platform.Linux.RyzenPower.Defaults.TryGetValue(s.Param, out float def))
-                display = def;
-            else
-                display = (float)s.Slider.Value;
-            display = Platform.Linux.RyzenPower.Clamp(s.Param, display);
-            s.Slider.Maximum = Math.Max(s.Slider.Maximum, display);
-            s.Slider.Value = Math.Clamp(display, s.Slider.Minimum, s.Slider.Maximum);
-            s.Live = info != null && info.TryGetValue(s.Param, out float live) ? $"{live}{s.Unit}" : "-";
-            s.Check.IsChecked = saved != null;
-            UpdateRyzenRow(s);
-        }
-
-        // A section header shows only above a row that shows.
-        var children = panelRyzenPower.Children;
-        for (int i = 1; i < children.Count; i++)
-            if (children[i] is TextBlock header)
-                header.IsVisible = children.Skip(i + 1).TakeWhile(c => c is Grid).Any(c => c.IsVisible);
-
-        panelRyzenPower.IsVisible = anyVisible;
-    }
-
-    // A row that is off is disabled and shows the live value. Apply does not write it.
-    private void UpdateRyzenRow(RyzenSliderDef s)
-    {
-        s.Slider.IsEnabled = s.Check.IsChecked == true;
-        s.Label.Text = s.Slider.IsEnabled ? $"{(int)s.Slider.Value}{s.Unit}" : s.Live;
-    }
-
-    private void SliderRyzenPower_ValueChanged(object? sender, Avalonia.Controls.Primitives.RangeBaseValueChangedEventArgs e)
-    {
-        if (_ryzenSliders == null)
-            return;
-        foreach (var s in _ryzenSliders)
-            if (sender == s.Slider)
-            { UpdateRyzenRow(s); break; }
-    }
-
-    private void ButtonRyzenApply_Click(object? sender, RoutedEventArgs e)
-    {
-        if (_ryzenSliders == null)
-            return;
-        var rows = _ryzenSliders.Where(s => s.Row.IsVisible)
-            .Select(s => (s.Param, s.Check.IsChecked == true ? (int?)(int)s.Slider.Value : null));
-        Platform.Linux.RyzenPower.Shared.ApplyPanel(rows);
-        App.Mode?.RefreshReapplyTimer();
-        LoadRyzenPower();
-    }
-
-    // Ryzen Curve Optimizer undervolt (mirrors Windows Fans.cs: trackUV / checkApplyUV)
-
-    private void LoadUV()
-    {
-        bool amd = App.Smu?.IsAvailable == true;
-        bool intel = App.IntelUv?.IsAvailable == true;
-        if (!amd && !intel)
-        {
-            panelUV.IsVisible = false;
-            return;
-        }
-
-        panelUV.IsVisible = true;
-
-        // The BIOS refuses an Intel undervolt: show why and turn the controls off.
-        bool locked = intel && App.IntelUv!.IsLocked;
-        labelUndervoltLocked.IsVisible = locked;
-        sliderCpuUV.IsEnabled = buttonApplyUV.IsEnabled = buttonResetUV.IsEnabled = checkApplyUV.IsEnabled = !locked;
-
-        _updatingUV = true;
-        try
-        {
-            if (intel)
-            {
-                // Intel: core+cache voltage offset in millivolts (negative = undervolt).
-                sliderCpuUV.Maximum = -Platform.Linux.IntelUndervolt.MinOffsetMv;
-                int mv = Helpers.AppConfig.GetMode("cpu_uv_mv", 0);
-                mv = Math.Clamp(mv, Platform.Linux.IntelUndervolt.MinOffsetMv, Platform.Linux.IntelUndervolt.MaxOffsetMv);
-                sliderCpuUV.Value = -mv;
-                labelCpuUV.Text = $"{mv} mV";
-                rowIgpuUV.IsVisible = false;
-            }
-            else
-            {
-                // AMD: Curve Optimizer steps.
-                sliderCpuUV.Minimum = -Platform.Linux.RyzenSmu.MaxCPUUV;
-                sliderCpuUV.Maximum = -Platform.Linux.RyzenSmu.MinCPUUV;
-                int cpuUV = Helpers.AppConfig.GetMode("cpu_uv", 0);
-                cpuUV = Math.Clamp(cpuUV, Platform.Linux.RyzenSmu.MinCPUUV, Platform.Linux.RyzenSmu.MaxCPUUV);
-                sliderCpuUV.Value = -cpuUV;
-                labelCpuUV.Text = cpuUV.ToString();
-
-                rowIgpuUV.IsVisible = App.Smu?.IsIGpuSupported == true;
-                if (App.Smu?.IsIGpuSupported == true)
-                {
-                    int igpuUV = Helpers.AppConfig.GetMode("igpu_uv", 0);
-                    igpuUV = Math.Clamp(igpuUV, Platform.Linux.RyzenSmu.MinCPUUV, Platform.Linux.RyzenSmu.MaxCPUUV);
-                    sliderIgpuUV.Value = -igpuUV;
-                    labelIgpuUV.Text = igpuUV.ToString();
-                }
-            }
-            checkApplyUV.IsChecked = Helpers.AppConfig.IsMode("auto_uv");
-        }
-        finally
-        {
-            _updatingUV = false;
-        }
-    }
-
-    private void SliderCpuUV_ValueChanged(object? sender,
-        Avalonia.Controls.Primitives.RangeBaseValueChangedEventArgs e)
-    {
-        if (_updatingUV)
-            return;
-        // Slider value is intensity; config stores the negated offset.
-        if (App.IntelUv?.IsAvailable == true)
-        {
-            int intensity = Math.Clamp((int)e.NewValue, 0, -Platform.Linux.IntelUndervolt.MinOffsetMv);
-            int mv = -intensity;
-            labelCpuUV.Text = $"{mv} mV";
-            Helpers.AppConfig.SetMode("cpu_uv_mv", mv);
-            return;
-        }
-        int coIntensity = Math.Clamp((int)e.NewValue, -Platform.Linux.RyzenSmu.MaxCPUUV, -Platform.Linux.RyzenSmu.MinCPUUV);
-        int cpuUV = -coIntensity;
-        labelCpuUV.Text = cpuUV.ToString();
-        Helpers.AppConfig.SetMode("cpu_uv", cpuUV);
-    }
-
-    private void ButtonApplyUV_Click(object? sender, RoutedEventArgs e) => App.Mode?.ApplyCpuUndervolt();
-
-    private void ButtonResetUV_Click(object? sender, RoutedEventArgs e)
-    {
-        bool intel = App.IntelUv?.IsAvailable == true;
-        _updatingUV = true;
-        try
-        {
-            sliderCpuUV.Value = 0;
-            labelCpuUV.Text = intel ? "0 mV" : "0";
-        }
-        finally
-        {
-            _updatingUV = false;
-        }
-        Helpers.AppConfig.SetMode(intel ? "cpu_uv_mv" : "cpu_uv", 0);
-        App.Mode?.ResetCpuUndervolt();
-    }
-
-    private void CheckApplyUV_Changed(object? sender, RoutedEventArgs e)
-    {
-        if (_updatingUV)
-            return;
-        Helpers.AppConfig.SetMode("auto_uv", checkApplyUV.IsChecked == true ? 1 : 0);
-        App.Mode?.AutoCpuUndervolt();
-    }
 
     // Advanced: per-mode shell hook + reapply timer
 
@@ -2316,16 +1905,8 @@ public partial class FansWindow : Window
                     WriteFwAttrDefault(wmi, Platform.Linux.AsusAttributes.PptFppt);
                     WriteFwAttrDefault(wmi, Platform.Linux.AsusAttributes.PptApuSppt);
                     WriteFwAttrDefault(wmi, Platform.Linux.AsusAttributes.PptPlatformSppt);
-                    // The writes above select the Lenovo "custom" profile: go back to the one of the mode.
-                    if (Platform.Linux.Lenovo.LenovoDetection.HasPptAttributes())
-                    {
-                        App.Mode?.SetPerformanceMode(persist: false);
-                        App.Mode?.WaitForApply();
-                    }
                 }
                 App.Power?.SetCpuBoost(true);
-                // AMD SMU panel: forget saved values, restore boot limits
-                Platform.Linux.RyzenPower.Shared.ResetToStock();
             }
             catch (Exception ex)
             {
@@ -2335,29 +1916,9 @@ public partial class FansWindow : Window
             {
                 LoadPowerLimits();
                 RefreshBoostButton();
-                LoadRyzenPower();
                 App.Mode?.RefreshReapplyTimer();
                 buttonCpuReset.IsEnabled = true;
             });
         });
-    }
-
-    private void SliderIgpuUV_ValueChanged(object? sender,
-        Avalonia.Controls.Primitives.RangeBaseValueChangedEventArgs e)
-    {
-        if (_updatingUV)
-            return;
-        int intensity = Math.Clamp((int)e.NewValue, 0, -Platform.Linux.RyzenSmu.MinCPUUV);
-        int igpuUV = -intensity;
-        labelIgpuUV.Text = igpuUV.ToString();
-        Helpers.AppConfig.SetMode("igpu_uv", igpuUV);
-    }
-
-    private void SliderCpuTemp_ValueChanged(object? sender,
-        Avalonia.Controls.Primitives.RangeBaseValueChangedEventArgs e)
-    {
-        if (_updatingUV)
-            return;
-        labelCpuTemp.Text = $"{(int)e.NewValue}\u00B0C";
     }
 }

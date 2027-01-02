@@ -243,8 +243,6 @@ int main(int argc, char **argv)
             return do_pci("bind", argc, argv);
         if (strcmp(argv[1], "pci-remove") == 0)
             return do_pci_remove(argc, argv);
-        if (strcmp(argv[1], "amd-pmc") == 0)
-            return do_amd_pmc(argc, argv);
         if (strcmp(argv[1], "slot-power") == 0)
             return do_slot_power(argc, argv);
         if (strcmp(argv[1], "pci-power") == 0)
@@ -279,10 +277,6 @@ int main(int argc, char **argv)
             return do_wmi_probe();
         if (strcmp(argv[1], "ec-fanctl") == 0)
             return do_ec_fanctl();
-        if (strcmp(argv[1], "msr-uv") == 0)
-            return do_msr_uv(argc, argv);
-        if (strcmp(argv[1], "lenovo-flip-to-start") == 0)
-            return do_lenovo_flip_to_start(argc, argv);
         if (strcmp(argv[1], "bpf-caps") == 0)
             return do_bpf_caps();
         if (strcmp(argv[1], "bpf-block") == 0)

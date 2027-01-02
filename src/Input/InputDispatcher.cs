@@ -143,7 +143,6 @@ public static class InputDispatcher
                 else if (GetKeyAction(key) == "dictate")
                     AppConfig.Remove(key);
             }
-            Speech.Dictation.NotifyChanged();
         }
     }
 
@@ -157,7 +156,6 @@ public static class InputDispatcher
             return;
         }
         AppConfig.Set(bindingName, action);
-        Speech.Dictation.NotifyChanged();
     }
 
     /// <summary>Get the current action for a configurable key binding.</summary>
@@ -213,8 +211,6 @@ public static class InputDispatcher
     /// <summary>A configurable key went up. Only a held action (dictate) uses it.</summary>
     public static void DispatchKeyBindingRelease(string bindingName)
     {
-        if (GetKeyAction(bindingName) == "dictate")
-            Speech.Dictation.KeyUp();
     }
 
     /// <summary>
@@ -264,21 +260,7 @@ public static class InputDispatcher
                 break;
 
             case "aura":
-                string modeName;
-                if (USB.LenovoRgb.IsAvailable())
-                {
-                    // Cycle the Lenovo RGB modes in declared order.
-                    var modes = new List<int>(USB.LenovoRgb.GetModes().Keys);
-                    int cur = modes.IndexOf(USB.LenovoRgb.ModeId);
-                    int next = modes[(cur + 1 + modes.Count) % modes.Count];
-                    USB.LenovoRgb.SetMode(next);
-                    USB.LenovoRgb.Apply();
-                    modeName = USB.LenovoRgb.GetModes()[next];
-                }
-                else
-                {
-                    modeName = USB.Aura.CycleAuraMode();
-                }
+                string modeName = USB.Aura.CycleAuraMode();
                 App.System?.ShowNotification(Labels.Get("aura"), modeName, "preferences-desktop-color");
                 // Refresh main window keyboard section if visible
                 Avalonia.Threading.Dispatcher.UIThread.Post(() =>
@@ -330,10 +312,6 @@ public static class InputDispatcher
                         "preferences-desktop-display");
                 break;
 
-            case "dictate":
-                Speech.Dictation.KeyDown();
-                break;
-
             case "camera":
                 bool camOn = LinuxSystemIntegration.IsCameraEnabled();
                 if (!LinuxSystemIntegration.SetCameraEnabled(!camOn))
@@ -353,12 +331,6 @@ public static class InputDispatcher
                 }
                 break;
 
-            case "ally_toggle_mode":
-                App.Ally?.ToggleModeHotkey();
-                Avalonia.Threading.Dispatcher.UIThread.Post(() =>
-                    App.MainWindowInstance?.RefreshAllyPanel());
-                break;
-
             case "touchpad":
                 bool? tpOn = LinuxSystemIntegration.IsTouchpadEnabled();
                 if (tpOn.HasValue)
@@ -369,44 +341,7 @@ public static class InputDispatcher
                         !tpOn.Value ? "input-touchpad-on" : "input-touchpad-off");
                 }
                 break;
-
-            case "audio_toggle":
-                {
-                    bool on = AudioHelper.Instance.ToggleMaster();
-                    App.System?.ShowNotification(Labels.Get("microphone"),
-                        on ? Labels.Get("enabled") : Labels.Get("disabled"),
-                        on ? "microphone-sensitivity-high" : "microphone-sensitivity-muted");
-                    Avalonia.Threading.Dispatcher.UIThread.Post(() =>
-                        App.MainWindowInstance?.RefreshAudioToggle());
-                    break;
-                }
-
-            case "audio_rnnoise":
-                NotifyAudioToggle(AudioHelper.Instance.ToggleRnnoise(), "Denoise");
-                break;
-            case "audio_vocoder":
-                NotifyAudioToggle(AudioHelper.Instance.ToggleVocoder(), "Vocoder");
-                break;
-            case "audio_eq":
-                NotifyAudioToggle(AudioHelper.Instance.ToggleEq(), "EQ");
-                break;
-            case "audio_delay":
-                NotifyAudioToggle(AudioHelper.Instance.ToggleDelay(), "Delay");
-                break;
-            case "audio_reverb":
-                NotifyAudioToggle(AudioHelper.Instance.ToggleReverb(), "Reverb");
-                break;
-            case "audio_monitor":
-                NotifyAudioToggle(AudioHelper.Instance.ToggleMonitor(), "Monitor");
-                break;
         }
-    }
-
-    private static void NotifyAudioToggle(bool on, string effectName)
-    {
-        App.System?.ShowNotification($"Audio: {effectName}",
-            on ? Labels.Get("enabled") : Labels.Get("disabled"),
-            on ? "audio-x-generic" : "audio-volume-muted");
     }
 
     /// <summary>Coalesce rapid FnF5 presses over 300ms, apply once.</summary>

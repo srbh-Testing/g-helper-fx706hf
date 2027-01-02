@@ -63,13 +63,14 @@ public class LinuxAsusWmi : IHardwareControl
         //
         // Fan RPM: find hwmon that actually has fan1_input
         _asusFanRpmHwmonDir = SysfsHelper.FindHwmonByNameWithFile("fan1_input",
-                                  "asus", "asus_nb_wmi", "asus_custom_fan_curve")
+                                  "fx706_fan", "asus", "asus_nb_wmi", "asus_custom_fan_curve")
                            ?? SysfsHelper.FindHwmonByName("asus_nb_wmi")
                            ?? SysfsHelper.FindHwmonByName("asus");
 
         // Fan curves: prefer asus_custom_fan_curve (has pwm*_auto_point*), fallback to RPM hwmon
         _asusFanCurveHwmonDir = SysfsHelper.FindHwmonByName("asus_custom_fan_curve")
                              ?? SysfsHelper.FindHwmonByName("asus_nb_wmi")
+                             ?? SysfsHelper.FindHwmonByName("asus")
                              ?? _asusFanRpmHwmonDir;
 
         _asusBaseHwmonDir = SysfsHelper.FindHwmonByName("asus")
@@ -1064,7 +1065,7 @@ public class LinuxAsusWmi : IHardwareControl
         var attrDef = AsusAttributes.FindByLegacyName(attribute);
         if (attrDef != null)
         {
-            written = WritePpt(attrDef, watts, RyzenPower.Shared);
+            written = WritePpt(attrDef, watts);
         }
         else
         {
@@ -1086,29 +1087,12 @@ public class LinuxAsusWmi : IHardwareControl
         return true;
     }
 
-    internal static bool WritePpt(AttrDef attr, int watts, RyzenPower power)
-    {
-        if (RyzenPower.PptToParam(attr.LegacyName) == null)
-            return SysfsHelper.WriteToAllBackends(attr, watts.ToString(), SysfsHelper.AsusWmiPlatform)
-                || IntelRapl.TrySetPpt(attr.LegacyName, watts);
+    internal static bool WritePpt(AttrDef attr, int watts)
+        => SysfsHelper.WriteToAllBackends(attr, watts.ToString(), SysfsHelper.AsusWmiPlatform)
+        || IntelRapl.TrySetPpt(attr.LegacyName, watts);
 
-        bool WriteFirmware(string name) => SysfsHelper.WriteInt(
-            SysfsHelper.HostPath(Path.Combine(SysfsHelper.FirmwareAttributes, name, "current_value")), watts);
-        bool accepted = WriteFirmware(attr.FwAttrName) || (attr.HasAlias && WriteFirmware(attr.LegacyName));
-        if (!accepted && power.TrySetPpt(attr.LegacyName, watts))
-            return true;
-
-        // Mirror successful firmware writes on dual-backend kernels (issue 23).
-        var legacy = SysfsHelper.HostPath(Path.Combine(SysfsHelper.AsusWmiPlatform, attr.LegacyName));
-        if (SysfsHelper.WriteInt(legacy, watts) || accepted)
-            return true;
-
-        return IntelRapl.TrySetPpt(attr.LegacyName, watts);
-    }
-
-    // Sysfs first: the SMU check can start a ryzenadj probe.
     public bool IsPptLimitSupported(string attribute)
-        => IsFeatureSupported(attribute) || RyzenPower.Shared.CanSetPpt(attribute) || IntelRapl.CanSetPpt(attribute);
+        => IsFeatureSupported(attribute) || IntelRapl.CanSetPpt(attribute);
 
     public AttrRange? GetAttributeRange(AttrDef attr) => AsusAttributeRange.Read(attr);
 
@@ -1320,15 +1304,6 @@ public class LinuxAsusWmi : IHardwareControl
         if (nvidiaHwmon != null)
         {
             int temp = SysfsHelper.ReadInt(Path.Combine(nvidiaHwmon, "temp1_input"), -1) / 1000;
-            if (temp > 0 && temp < MaxValidTemp)
-                return temp;
-        }
-
-        // Try amdgpu hwmon
-        var amdHwmon = SysfsHelper.FindHwmonByName("amdgpu");
-        if (amdHwmon != null)
-        {
-            int temp = SysfsHelper.ReadInt(Path.Combine(amdHwmon, "temp1_input"), -1) / 1000;
             if (temp > 0 && temp < MaxValidTemp)
                 return temp;
         }

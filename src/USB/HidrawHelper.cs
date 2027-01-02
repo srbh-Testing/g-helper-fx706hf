@@ -56,7 +56,7 @@ public static class HidrawHelper
 
     // AsusHid.ALL_PIDS + 2024 Slash bar; used for probes and writes on any bus
     private static readonly HashSet<ushort> AuraProductIds =
-        AsusHid.ALL_PIDS.Select(p => (ushort)p).Append(AnimeMatrix.SlashDevice.ProductIdStandard).ToHashSet();
+        AsusHid.ALL_PIDS.Select(p => (ushort)p).ToHashSet();
 
     // P/Invoke
 

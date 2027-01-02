@@ -14,20 +14,12 @@ public partial class DevPanelsWindow : Window
 
     private static readonly Toggle[] Toggles =
     {
-        new("AnimeMatrix panel", "Main window", "show_anime_matrix_dev",
-            () => App.MainWindowInstance?.RefreshAnimeMatrix()),
-        new("Slash panel", "Main window", "show_slash_dev",
-            () => App.MainWindowInstance?.RefreshSlash()),
         new("GPU panel + Ultimate/Optimized buttons", "Main window", "show_gpu_dev",
             () => App.MainWindowInstance?.RefreshGpuModePublic()),
-        new("Ally panel", "Main window", "show_ally_dev",
-            () => App.MainWindowInstance?.RefreshAllyPanel()),
         new("MiniLED button", "Main window", "show_miniled_dev",
             () => App.MainWindowInstance?.RefreshScreenPublic()),
         new("Aura keyboard panel", "Main window", "show_aura_dev",
             () => App.MainWindowInstance?.RefreshKeyboard()),
-        new("XG Mobile button + dock panel", "Main window / Extra Settings (reopen)", "show_xgm_dev",
-            () => App.MainWindowInstance?.RefreshAllyPanel()),
         new("Suspend mode combo", "Extra Settings (reopen)", "show_deep_sleep_dev", null),
         new("EPP combos", "Extra Settings (reopen)", "show_epp_dev", null),
         new("NumberPad button", "Extra Settings (reopen)", "show_numberpad_dev", null),

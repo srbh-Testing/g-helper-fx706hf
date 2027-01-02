@@ -100,7 +100,6 @@
     <Compile Include="../../src/Platform/Linux/Cs35l56SoftVolume.cs" />
     <!-- NixOS (gpu-helper resolve) + RyzenPower (PPT); SysfsHelper-only helpers -->
     <Compile Include="../../src/Platform/Linux/NixOS.cs" />
-    <Compile Include="../../src/Platform/Linux/RyzenPower.cs" />
     <!-- ImmutableOs: SysfsHelper.DefaultGpuHelperInstallPath (SteamOS sealed root) -->
     <Compile Include="../../src/Platform/Linux/ImmutableOs.cs" />
     <!-- LinuxAsusWmi + AsusWmiDebugfs: needed by the direct unit tests for
@@ -118,11 +117,6 @@
     <Compile Include="../../src/Mode/AppProfiles.Match.cs" />
     <Compile Include="../../src/Mode/ModeSlot.cs" />
     <!-- PeripheralsProvider and the mice it connects: the device list is read while a mouse connects. -->
-    <Compile Include="../../src/Peripherals/Logitech/**/*.cs" />
-    <Compile Include="../../src/Peripherals/PeripheralsProvider.cs" />
-    <Compile Include="../../src/Peripherals/IMousePeripheral.cs" />
-    <Compile Include="../../src/Peripherals/Mouse/AsusMouse.Linux.cs" />
-    <Compile Include="../../src/Input/MouseCombos.cs" />
     <Compile Include="../../src/Input/NumberPadLayouts.cs" />
     <Compile Include="../../src/Input/NumberPadGesture.cs" />
     <Compile Include="../../src/Input/NumberPadSurface.cs" />
@@ -135,53 +129,24 @@
     <Compile Include="../../src/Input/OskUinput.cs" />
     <Compile Include="../../src/Input/KeyState.cs" />
     <Compile Include="../../src/Input/KwinFakeInput.cs" />
-    <Compile Include="../../src/Speech/TextTyper.cs" />
-    <Compile Include="../../src/Speech/KeyboardLayout.cs" />
-    <Compile Include="../../src/Speech/ShortcutTrigger.cs" />
-    <Compile Include="../../src/Speech/DictationSession.cs" />
-    <Compile Include="../../src/Speech/AsrProtocol.cs" />
-    <Compile Include="../../src/Speech/AppScope.cs" />
     <Compile Include="../../src/Input/Z13Keyboard.cs" />
     <Compile Include="../../src/USB/HidIdleClose.cs" />
-    <Compile Include="../../src/USB/LenovoRgb.cs" />
-    <Compile Include="../../src/Platform/Linux/Lenovo/LinuxLenovoWmi.cs" />
-    <Compile Include="../../src/Platform/Linux/Lenovo/LenovoSysfs.cs" />
-    <Compile Include="../../src/Platform/Linux/Lenovo/LenovoDetection.cs" />
     <Compile Include="../../src/Mode/Modes.cs" />
     <Compile Include="../../src/Helpers/AppConfig.cs" />
     <!-- ASUS mouse port: MouseModelTests compare every model with the Windows source. -->
-    <Compile Include="../../src/Peripherals/Mouse/AsusMouse.cs" />
-    <Compile Include="../../src/Peripherals/Mouse/Models/*.cs" />
     <!-- ASUS headsets: HeadsetModelTests check the packets of every model. -->
-    <Compile Include="../../src/Peripherals/Headset/*.cs" />
-    <Compile Include="../../src/Peripherals/Headset/Models/*.cs" />
     <Compile Include="../../src/Helpers/AudioVisualizer.cs" />
     <Compile Include="../../src/Helpers/ColorUtilities.cs" />
-    <Compile Include="../../src/Peripherals/IPeripheral.cs" />
-    <Compile Include="../../src/Peripherals/PeripheralEventListener.cs" />
-    <Compile Include="../../src/Peripherals/WindowsCompat.cs" />
-    <Compile Include="../../src/AnimeMatrix/AnimeMatrixDevice.cs" />
-    <Compile Include="../../src/AnimeMatrix/MatrixText.cs" />
     <Compile Include="../../src/UI/LedPreview.cs" />
     <!-- ASUS keyboard port: KeyboardTests check packets, layouts and the key grid. -->
     <Compile Include="../../src/USB/AuraModes.cs" />
-    <Compile Include="../../src/Peripherals/Keyboard/AsusKeyboard.cs" />
-    <Compile Include="../../src/Peripherals/Keyboard/AuraKeyboardLayouts.cs" />
-    <Compile Include="../../src/Peripherals/Keyboard/KeyboardShortcuts.cs" />
-    <Compile Include="../../src/Peripherals/Keyboard/KeyboardList.cs" />
-    <Compile Include="../../src/Peripherals/Keyboard/Models/*.cs" />
     <Compile Include="../../src/UI/Controls/KeyGrid.cs" />
     <Compile Include="../../src/UI/KeyboardPreview.cs" />
-    <Compile Include="../../src/AnimeMatrix/Communication/Device.cs" />
-    <Compile Include="../../src/AnimeMatrix/Communication/Packet.cs" />
-    <Compile Include="../../src/AnimeMatrix/Communication/Platform/UsbProvider.cs" />
-    <Compile Include="../../src/AnimeMatrix/Communication/Platform/LinuxUsbProvider.cs" />
     <!-- Mouse window combos: ComboItemsTests refill a real Avalonia ComboBox. -->
     <Compile Include="../../src/UI/ComboItems.cs" />
     <Compile Include="../../src/Helpers/BugReport.cs" />
     <Compile Include="../../src/Helpers/AppUpdate.cs" />
     <Compile Include="../../src/Helpers/InstanceLock.cs" />
-    <Compile Include="../../src/Helpers/LenovoCatalog.cs" />
     <Compile Include="../../src/Helpers/Logger.cs" />
     <Compile Include="../../src/Helpers/OrderedQueue.cs" />
     <Compile Include="../../src/Helpers/MemoryHelper.cs" />

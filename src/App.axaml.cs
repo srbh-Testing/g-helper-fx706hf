@@ -6,7 +6,6 @@ using Avalonia.Markup.Xaml;
 using Avalonia.Platform;
 using GHelper.Linux.Display;
 using GHelper.Linux.Gpu;
-using GHelper.Linux.Gpu.AMD;
 using GHelper.Linux.Gpu.NVidia;
 using GHelper.Linux.Helpers;
 using GHelper.Linux.I18n;
@@ -28,15 +27,11 @@ public class App : Application
     public static IInputHandler? Input { get; private set; }
     public static IAudioControl? Audio { get; private set; }
     public static IDisplayControl? Display { get; private set; }
-    public static RyzenSmu? Smu { get; private set; }
-    public static IntelUndervolt? IntelUv { get; private set; }
     public static IGpuControl? GpuControl { get; set; }
 
     // GPU mode switching controller (safety checks, driver detection, reboot scheduling)
     public static GPUModeControl? GpuModeCtrl { get; private set; }
 
-    // AnimeMatrix / Slash LED controller
-    public static AnimeMatrix.AniMatrixControl? AnimeMatrix { get; private set; }
 
     // Business logic orchestrator
     public static ModeControl? Mode { get; private set; }
@@ -44,7 +39,6 @@ public class App : Application
     // ROG Ally controller helper (HID bindings + auto-mode timer + TDP).
     // Initialised on every model - internally short-circuits when
     // AppConfig.IsAlly() is false, so it's safe to query unconditionally.
-    public static Ally.AllyControl? Ally { get; private set; }
 
     public static MainWindow? MainWindowInstance { get; set; }
     public static TrayIcon? TrayIconInstance { get; set; }
@@ -161,6 +155,7 @@ public class App : Application
                 IsShuttingDown = true;
                 Logger.WriteLine("Shutdown requested - allowing windows to dispose");
                 USB.KeyboardIdleService.Stop();
+                try { Fan.ManualFanService.Stop(); } catch { }
             };
 
             MainWindowInstance = new MainWindow();
@@ -271,50 +266,10 @@ public class App : Application
             var auraApply = Task.Run(() =>
             {
                 MainWindow.InitAuraHardware();
-                // XG Mobile docks only attach to ASUS laptops; skip the USB
-                // probe elsewhere. AURA still probes on Generic so external
-                // ASUS RGB keyboards keep working.
-                if (AppConfig.IsAsusDevice())
-                    USB.XGM.InitHardware();
                 Avalonia.Threading.Dispatcher.UIThread.Post(() => MainWindowInstance?.RefreshKeyboard());
             });
             Task.WhenAll(modeApply, screenApply, auraApply).ContinueWith(_ => StartupApplied.Set());
 
-            // Detect connected ASUS peripherals (mice) and register for hot-plug events.
-            Task.Run(() =>
-            {
-                Peripherals.PeripheralsProvider.DetectAllMice();
-                Peripherals.PeripheralsProvider.RegisterForDeviceEvents();
-            });
-
-            // Poll for BT mouse reconnect even when the window is hidden.
-            // HidSharp misses BT hidraw events, so periodic rescan is needed.
-            // Backs off to 5 min after 3 empty scans (most machines never
-            // have a supported mouse); hot-plug events still detect
-            // immediately, the timer only drives battery refresh cadence.
-            int emptyScans = 0;
-            _peripheralPollTimer = new System.Threading.Timer(_ =>
-            {
-                if (Interlocked.CompareExchange(ref _peripheralPollRunning, 1, 0) != 0)
-                    return;
-                try
-                {
-                    Peripherals.PeripheralsProvider.RefreshBatteryForAllDevices();
-                    Peripherals.PeripheralsProvider.DetectAllMice();
-                    bool any = Peripherals.PeripheralsProvider.SnapshotDevices().Count > 0;
-                    emptyScans = any ? 0 : Math.Min(emptyScans + 1, 3);
-                    var period = TimeSpan.FromSeconds(emptyScans >= 3 ? 300 : 20);
-                    _peripheralPollTimer?.Change(period, period);
-                }
-                catch (Exception ex)
-                {
-                    Logger.WriteLine($"Peripheral poll failed: {ex.Message}");
-                }
-                finally
-                {
-                    Interlocked.Exchange(ref _peripheralPollRunning, 0);
-                }
-            }, null, TimeSpan.FromSeconds(20), TimeSpan.FromSeconds(20));
 
             // ebpf backstop for a missed udev event; no-op on other backends.
             _gpuReconcileTimer = new System.Threading.Timer(_ =>
@@ -447,32 +402,6 @@ public class App : Application
 
             OptimalBrightness.Init();
 
-            // Auto-start the audio helper if the user enabled it in a prior
-            // session. The helper is cheap (~10 MB RSS, <1% CPU when idle),
-            // and starting at app launch keeps the FN-Lock-style toggle
-            // visually consistent with what's actually running.
-            if (AppConfig.Is("audio_enabled") && !AppConfig.Is("disable_audio"))
-            {
-                Avalonia.Threading.Dispatcher.UIThread.Post(() =>
-                {
-                    if (AudioHelper.Instance.Start())
-                    {
-                        AudioHelper.Instance.ReapplyAllState();
-                        MainWindowInstance?.RefreshAudioToggle();
-                    }
-                });
-            }
-
-            Avalonia.Threading.Dispatcher.UIThread.Post(Speech.Dictation.Apply);
-
-            // Lenovo internal-mic boost clamp (ALC287 distortion fix): applied
-            // at startup and after every resume while the option is on.
-            if (AppConfig.IsLenovoDevice() && AppConfig.Is("lenovo_mic_boost_fix"))
-                Task.Run(() => Platform.Linux.Lenovo.LenovoFeatures.ApplyMicBoostFix());
-
-            // CS35L56 soft volume: the rule and the codec levels follow the setting.
-            Task.Run(Platform.Linux.Cs35l56SoftVolume.Sync);
-
             Avalonia.Threading.Dispatcher.UIThread.Post(() =>
                 Install.Installer.CheckAndPromptAtStartup(MainWindowInstance));
 
@@ -489,40 +418,12 @@ public class App : Application
 
     private void InitializePlatform()
     {
-        if (Helpers.AppConfig.IsLenovoDevice())
-        {
-            Logger.WriteLine($"Vendor: Lenovo ({Helpers.AppConfig.GetDmiVendor()})");
-            Wmi = new Platform.Linux.Lenovo.LinuxLenovoWmi();
-        }
-        else
-        {
-            // ASUS and Generic both use the ASUS backend: on Generic every
-            // ASUS attribute resolves to nothing and universal paths
-            // (platform_profile, charge threshold, backlight) still work.
-            if (Helpers.AppConfig.IsGenericDevice())
-                Logger.WriteLine($"Vendor: generic ({Helpers.AppConfig.GetDmiVendor()}) - universal features only");
-            Wmi = new LinuxAsusWmi();
-        }
+        Wmi = new LinuxAsusWmi();
         Power = new LinuxPowerManager();
         System = new LinuxSystemIntegration();
         Input = new LinuxInputHandler();
         Audio = new LinuxAudioControl();
         Display = new LinuxDisplayControl();
-
-        Smu = new RyzenSmu();
-        Logger.WriteLine(Smu.IsAvailable
-            ? "Ryzen Curve Optimizer: available via ryzen_smu driver"
-            : $"Ryzen Curve Optimizer: unavailable ({Smu.UnavailableReason})");
-
-        // Re-apply saved ryzenadj values (SMU resets on reboot). Off the UI
-        // thread; non-interactive inside, so no auth prompt can appear.
-        // After 4 s: amdgpu uses the SMU while the desktop starts.
-        if (Platform.Linux.RyzenPower.IsRyzenCpu)
-            Task.Delay(4000).ContinueWith(_ => Platform.Linux.RyzenPower.Shared.ApplySavedOnStart());
-
-        IntelUv = new IntelUndervolt();
-        if (IntelUv.IsAvailable)
-            Logger.WriteLine("Intel CPU undervolt: available (MSR 0x150 mailbox)");
 
         // Create mode controller (uses App.Wmi, App.Power, etc.)
         Mode = new ModeControl();
@@ -538,11 +439,7 @@ public class App : Application
         // Create Ally controller helper. Constructor sets up the 300ms auto-
         // mode timer when on RC71L/RC72L; on every other model the .ctor is
         // a no-op so this is cheap and safe to call unconditionally.
-        Ally = new Ally.AllyControl();
-        Ally.Init();
 
-        // AnimeMatrix / Slash LED controller. No-op when no device is present.
-        AnimeMatrix = new AnimeMatrix.AniMatrixControl();
 
         // NumberPad service (only starts when enabled in config).
         GHelper.Linux.Input.NumberPad.InitIfEnabled();
@@ -567,20 +464,7 @@ public class App : Application
 
     /// <summary>The installer wrote root files. If the SMU had no write access at startup,
     /// wait for the udev rule and check again, so undervolt needs no app restart.</summary>
-    public static void RecheckSmuAccess()
-    {
-        var smu = Smu;
-        if (smu?.NoWriteAccess != true)
-            return;
-        Task.Run(() =>
-        {
-            if (!smu.WaitForWriteAccess(TimeSpan.FromSeconds(10)))
-                return;
-            Smu = new RyzenSmu();
-            if (Smu.IsAvailable)
-                Mode?.AutoRyzen();
-        });
-    }
+    public static void RecheckSmuAccess() { }
 
     private void LogFeatureDetection()
     {
@@ -632,14 +516,6 @@ public class App : Application
                 return;
             }
 
-            var amd = new LinuxAmdGpuControl();
-            if (amd.IsAvailable())
-            {
-                GpuControl = amd;
-                Logger.WriteLine($"GPU Control: AMD - {amd.GetGpuName() ?? "Unknown"}");
-                return;
-            }
-
             Logger.WriteLine("GPU Control: No dGPU detected");
         }
         catch (Exception ex)
@@ -660,15 +536,6 @@ public class App : Application
                 GpuControl = nvidia;
                 Logger.WriteLine($"GPU Control: re-detected NVIDIA - {nvidia.GetGpuName() ?? "Unknown"}");
                 return;
-            }
-            // Without the NVIDIA driver at startup this is the iGPU
-            if (GpuControl?.IsAvailable() == true)
-                return;
-            var amd = new LinuxAmdGpuControl();
-            if (amd.IsAvailable())
-            {
-                GpuControl = amd;
-                Logger.WriteLine($"GPU Control: re-detected AMD - {amd.GetGpuName() ?? "Unknown"}");
             }
         }
         catch (Exception ex)
@@ -695,7 +562,12 @@ public class App : Application
 
     private static void OnPlatformProfileChanged(string profile)
     {
-        int mode = Platform.Linux.Lenovo.LinuxLenovoWmi.MapProfileToMode(profile);
+        int mode = profile switch
+        {
+            "quiet" or "low-power" => 2,
+            "performance" or "balanced-performance" => 1,
+            _ => 0,
+        };
 
         if (GHelper.Linux.Mode.Modes.GetBase(GHelper.Linux.Mode.Modes.GetCurrent()) == mode)
             return;
@@ -960,21 +832,6 @@ public class App : Application
         var settings = new NativeMenuItem(Labels.Get("settings"));
         settings.Click += (_, _) => ToggleMainWindow();
         menu.Add(settings);
-
-        // ROG Ally - surface the controller-mode toggle directly in the tray
-        // menu so handheld users don't have to open the main window for it.
-        // Only visible on RC71L/RC72L.
-        if (AppConfig.IsAlly())
-        {
-            var allyToggle = new NativeMenuItem(Labels.Get("action_ally_toggle_mode"));
-            allyToggle.Click += (_, _) =>
-            {
-                Ally?.ToggleModeHotkey();
-                Avalonia.Threading.Dispatcher.UIThread.Post(() =>
-                    MainWindowInstance?.RefreshAllyPanel());
-            };
-            menu.Add(allyToggle);
-        }
 
         menu.Add(new NativeMenuItemSeparator());
 
@@ -1295,10 +1152,6 @@ public class App : Application
             Logger.WriteLine("ApplyConfiguredBrightness failed", ex);
         }
 
-        try
-        { USB.XGM.InitLight(); }
-        catch (Exception ex) { Logger.WriteLine($"XGM.InitLight on power change failed: {ex.Message}"); }
-
         // Blocking systemctl call - keep it off the caller's thread.
         Task.Run(() =>
         {
@@ -1309,7 +1162,6 @@ public class App : Application
 
         OptimalBrightness.OnPowerStateChanged();
 
-        AnimeMatrix?.SetBatteryAuto();
     }
 
     /// <summary>
@@ -1378,7 +1230,6 @@ public class App : Application
                     Helpers.Logger.WriteLine($"Post-resume reapply error: {ex.Message}");
                 }
             });
-            AnimeMatrix?.SetDevice(true);
 
             // Restore panel overdrive from saved config.
             int savedOd = AppConfig.Get("panel_od", -1);
@@ -1392,10 +1243,6 @@ public class App : Application
             { USB.Aura.ApplyConfiguredBrightness("Resume"); USB.KeyboardIdleService.OnResumed(); }
             catch { }
 
-            // The XG Mobile dock expects the handshake again after sleep.
-            if (AppConfig.IsAsusDevice())
-                Task.Run(() => USB.XGM.Init());
-
             // Z13: send all of the keyboard and lightbar lighting again.
             if (AppConfig.IsZ13())
                 USB.Aura.Reapply("Resume");
@@ -1405,25 +1252,6 @@ public class App : Application
             { Task.Run(GHelper.Linux.Input.MKeyControl.ApplyAll); }
             catch { }
 
-            // The CPU loses the undervolt in sleep.
-            if (AppConfig.IsMode("auto_uv"))
-                Task.Run(() => Mode?.AutoCpuUndervolt());
-
-            // Resume can reset the codec controls.
-            if (AppConfig.Is(Platform.Linux.Cs35l56SoftVolume.ConfigKey))
-                Task.Run(Platform.Linux.Cs35l56SoftVolume.Sync);
-
-            if (AppConfig.IsLenovoDevice())
-            {
-                if (AppConfig.Is("lenovo_mic_boost_fix"))
-                    Task.Run(() => Platform.Linux.Lenovo.LenovoFeatures.ApplyMicBoostFix());
-
-                if (USB.LenovoRgb.IsAvailable())
-                    Task.Run(USB.LenovoRgb.Reapply);
-            }
-
-            ReapplyMousePeripheralState();
-            Peripherals.Keyboard.KeyboardList.RestoreLighting();
         }
         catch (Exception ex)
         {
@@ -1461,13 +1289,6 @@ public class App : Application
     /// </summary>
     private void OnMonitorWoke()
     {
-        try
-        { ReapplyMousePeripheralState(); }
-        catch (Exception ex) { Logger.WriteLine("Mouse re-apply on monitor wake failed", ex); }
-
-        if (AppConfig.IsAsusDevice())
-            Task.Run(() => USB.XGM.Init());
-
         // Re-light keyboard on wake too, in case the DE didn't restore it.
         if (Helpers.AppConfig.Is("kb_keep_on"))
         {
@@ -1489,32 +1310,10 @@ public class App : Application
     /// <summary>
     /// Re-apply saved settings to every connected mouse. For Logitech devices
     /// this restores all persisted settings (DPI, scroll, lighting, etc.)
-    private System.Threading.Timer? _peripheralPollTimer;
-    private int _peripheralPollRunning;
     private System.Threading.Timer? _gpuReconcileTimer;
     private int _gpuReconcileRunning;
     private static Platform.Linux.UdevMonitor? _udevMonitor;
 
-    /// from config. For other mice, re-applies Hi-Res Scroll flags only.
-    /// Idempotent - safe to call on resume, monitor wake, or reconnect.
-    /// </summary>
-    private static void ReapplyMousePeripheralState()
-    {
-        foreach (var mouse in Peripherals.PeripheralsProvider.ConnectedMice.ToArray())
-        {
-            try
-            {
-                if (mouse is Peripherals.Logitech.LogitechMouse logi)
-                    logi.ApplySavedSettings();
-                else if (mouse.HasHiResScroll())
-                    mouse.WriteHiResScroll();
-            }
-            catch (Exception ex)
-            {
-                Logger.WriteLine($"Mouse re-apply failed for {mouse.GetDisplayName()}: {ex.Message}");
-            }
-        }
-    }
 
     // Unix signal handlers for clean shutdown on SIGTERM/SIGINT (logout/reboot)
     private static List<PosixSignalRegistration>? _signalRegistrations;
@@ -1589,9 +1388,6 @@ public class App : Application
         { Power?.StopPowerMonitoring(); }
         catch { }
         try
-        { _peripheralPollTimer?.Dispose(); }
-        catch { }
-        try
         { _gpuReconcileTimer?.Dispose(); }
         catch { }
         try
@@ -1608,9 +1404,6 @@ public class App : Application
         catch { }
         try
         { GHelper.Linux.Fan.ManualFanService.Stop(); }
-        catch { }
-        try
-        { Speech.Dictation.Shutdown(); }
         catch { }
         try
         { Input?.Dispose(); }
@@ -1649,16 +1442,13 @@ public class App : Application
         { USB.AsusLampArray.Release(); }
         catch { }
         Power?.StopPowerMonitoring();
-        _peripheralPollTimer?.Dispose();
         UI.Views.ExtraWindow.StopClamshellInhibit();
         FnLock?.Stop();
         OskWindowInstance?.ShutdownDevice();
         CommandIpc.Stop();
         GHelper.Linux.Input.GamepadNav.Stop();
-        AnimeMatrix?.Dispose();
         GHelper.Linux.Input.NumberPad.Stop();
         GHelper.Linux.Fan.ManualFanService.Stop();
-        Speech.Dictation.Shutdown();
         Platform.Linux.StatusLed.Shutdown();
         Input?.Dispose();
         Wmi?.Dispose();
